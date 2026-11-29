@@ -17976,7 +17976,7 @@
 				)
 			)
 		)
-		(property "Description" "1x8 male pin header, 2.54 mm, through-hole"
+		(property "Description" "1x8 male pin header, 2.54 mm, through-hole, 4 mm pins"
 			(at 43.18 45.72 0)
 			(hide yes)
 			(show_name no)
@@ -17998,7 +17998,7 @@
 				)
 			)
 		)
-		(property "MPN" "PZ254V-11-08P"
+		(property "MPN" "PZ254V-11-08P-A40"
 			(at 43.18 45.72 0)
 			(hide yes)
 			(show_name no)
@@ -18009,7 +18009,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C492407"
+		(property "LCSC" "C42419915"
 			(at 43.18 45.72 0)
 			(hide yes)
 			(show_name no)
