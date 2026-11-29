@@ -63,9 +63,12 @@ the tiny Mac boots System 7 or Mac OS 8. This repo holds the installer (`setup.s
   same 8-pin link, I²C pull-ups to the Pi's 3.3 V on GPIO 10/11, INT on GPIO 27, red, 0.8 mm. It
   takes a Pi Zero 2 W or a Pi 3 A+: its Pi socket (J1, 7.1 mm) sits 6 mm below the screen's, just
   above J2, so a 3 A+ clears the rear shell's handle; nothing may overlap the main board's window
-  (a plastic piece rises 28 mm through it). An interposer's J2 plugs straight onto the main
-  board's J4, so when either moves, pin 1 must still land on pin 1: J4's pin 1 is at the window
-  end, so J2's pin 1 is at the end away from GPIO 21.
+  (a plastic piece rises 28 mm through it). The screen's own socket is only 4 mm tall and the main
+  board's back sits 1.2 mm in front of the screen's board, so pins stay short: 3 mm on the
+  interposers' screen header (J3), 4 mm on the main board's link header (J4) into a 3.55 mm socket
+  (J2). Standard 6 mm pins bottom out on the screen or hit the interposer. An interposer's J2
+  plugs straight onto the main board's J4, so when either moves, pin 1 must still land on pin 1:
+  J4's pin 1 is at the window end, so J2's pin 1 is at the end away from GPIO 21.
 - The shop sells rev 2026.11 (blue; on-board amp with its own quiet 3.0 V supply, HUANO dial laid
   flat, PicoBlade plugs; files at `ea41efe`), and the PCBWay shared project builds it. Its GPIO
   interposer (1×7 socket, 7.1 mm) is at `e557f70`.
