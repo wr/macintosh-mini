@@ -33,7 +33,7 @@ The board is drawn the way it sits in the Maclock: Pi mounted upside-down, seen 
 | R1, R2 | 2 | 2.2 kΩ ±1% 0402 — UNI-ROYAL `0402WGF2201TCE`                          | [`C25879`](https://www.lcsc.com/product-detail/C25879.html)           | Bottom side. I²C pull-ups on SDA and SCL          |
 | R3  | 1   | 10 kΩ ±1% 0402 — UNI-ROYAL `0402WGF1002TCE`                            | [`C25744`](https://www.lcsc.com/product-detail/C25744.html)           | Bottom side. Pull-up on INT                       |
 
-Both sides carry parts, so order two-sided assembly. J1's locating pegs are 1.4 mm long, so on a 0.8 mm board they stick out of the screen side beside J3: ask for the screen side (J3) to be pasted and placed first. J1's and J3's footprints (in `maclock-interposer.pretty`) follow their datasheets. J1 has 2.3 × 1.02 mm pads and two 1.2 mm holes for its pegs. J3 has 3.37 × 1.02 mm pads and two 1.8 mm holes for its pegs.
+Both sides carry parts, so order two-sided assembly. J1's locating pegs are 1.4 mm long, so on a 0.8 mm board they stick out of the screen side beside J3: ask for the screen side (J3) to be pasted and placed first. J1's and J3's footprints (in `maclock-interposer.pretty`) follow their datasheets. J1 has 2.3 × 1.02 mm pads and two 1.2 mm holes for its pegs. J3 has 3.37 × 1.02 mm pads and two 1.8 mm holes for its pegs. Those pegs come through to the Pi side by about 0.2 mm, just beyond J1's end pads.
 
 The display's own socket is only 4 mm tall, so J3 has 3 mm pins: they go all the way in and the display sits flat on J3. A header with the usual 6 mm pins bottoms out on the display's board instead, with about 2 mm of bare pin showing.
 
