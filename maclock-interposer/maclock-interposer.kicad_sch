@@ -3121,7 +3121,7 @@
 				)
 			)
 		)
-		(property "Value" "PM254V-11-08-H71-U"
+		(property "Value" "PM254V-11-08-H355-U"
 			(at 180.34 113.03 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3153,7 +3153,7 @@
 				)
 			)
 		)
-		(property "Description" "1x8 female header (socket), 2.54 mm, 7.1 mm, through-hole. Link to the main board (rev 2027.01): SDA SCL GND 5V 5V GND INT AUDIO"
+		(property "Description" "1x8 female header (socket), 2.54 mm, 3.55 mm, through-hole. Link to the main board (rev 2027.01): SDA SCL GND 5V 5V GND INT AUDIO"
 			(at 180.34 100.33 0)
 			(hide yes)
 			(show_name no)
@@ -3175,7 +3175,7 @@
 				)
 			)
 		)
-		(property "MPN" "PM254V-11-08-H71-U"
+		(property "MPN" "PM254V-11-08-H355-U"
 			(at 180.34 100.33 0)
 			(hide yes)
 			(show_name no)
@@ -3186,7 +3186,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C55218707"
+		(property "LCSC" "C55595096"
 			(at 180.34 100.33 0)
 			(hide yes)
 			(show_name no)
@@ -3701,7 +3701,7 @@
 				)
 			)
 		)
-		(property "Value" "HB-PH9-254220PB2GOP"
+		(property "Value" "PH-00695"
 			(at 142.24 128.27 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3711,7 +3711,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_2x20_P2.54mm_Vertical_SMD"
+		(property "Footprint" "maclock-interposer:PinHeader_2x20_P2.54mm_Vertical_SMD_Liansheng_PH-00695"
 			(at 140.97 100.33 0)
 			(hide yes)
 			(show_name no)
@@ -3722,7 +3722,7 @@
 				)
 			)
 		)
-		(property "Datasheet" ""
+		(property "Datasheet" "https://www.lcsc.com/datasheet/C2685180.pdf"
 			(at 140.97 100.33 0)
 			(hide yes)
 			(show_name no)
@@ -3744,7 +3744,7 @@
 				)
 			)
 		)
-		(property "Manufacturer" "Hanbo Electronic"
+		(property "Manufacturer" "Liansheng"
 			(at 140.97 100.33 0)
 			(hide yes)
 			(show_name no)
@@ -3755,7 +3755,7 @@
 				)
 			)
 		)
-		(property "MPN" "HB-PH9-254220PB2GOP"
+		(property "MPN" "PH-00695"
 			(at 140.97 100.33 0)
 			(hide yes)
 			(show_name no)
@@ -3766,7 +3766,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C6332245"
+		(property "LCSC" "C2685180"
 			(at 140.97 100.33 0)
 			(hide yes)
 			(show_name no)
