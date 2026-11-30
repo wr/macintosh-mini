@@ -19,7 +19,7 @@ SPDX-License-Identifier = "GPL-3.0-or-later"
 
 # Hardware: the boards, the bezel and the USB jig.
 [[annotations]]
-path = ["maclock-pcb/**", "maclock-interposer/**", "maclock-screen-bezel/**", "maclock-usb-jig/**"]
+path = ["maclock-pcb/**", "maclock-interposer/**", "maclock-screen-bezel/**", "maclock-usb-jig/**", "maclock-pi-spacer/**"]
 SPDX-FileCopyrightText = "2026 Wells Riley"
 SPDX-License-Identifier = "CERN-OHL-S-2.0"
 
