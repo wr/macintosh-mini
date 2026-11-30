@@ -51,15 +51,24 @@ only 1.03 inside the screen's top edge. (A Zero 2 W's are 23 above, mid-screen.)
 
 # --- the part -----------------------------------------------------------------
 
-COLUMN_D = 4.5
+COLUMN_D = 4.8
 """Round column, the same at both ends. Small enough to sit on the Pi's 6 mm
-ring and to pass the interposer's corner on a Zero 2 W."""
+ring and to pass the interposer's corner on a Zero 2 W (0.57 clear)."""
+STRAIGHT = 6.0
+"""The top of the column, round the screw hole, stands straight so the wall
+round the screw is the same all the way down; the rest leans."""
 FOOT_OFFSET = 2.0
 """The end on the screen sits this far toward the Pi's header from the screw,
-so on a 3 A+ the whole foot lands on the screen's board, 0.78 in from its top
-edge, instead of hanging over it. The column leans about 7 degrees."""
+so on a 3 A+ the whole foot lands on the screen's board, 0.63 in from its top
+edge, instead of hanging over it. The lower part leans about 10 degrees.
+Waveshare's 3D model shows nothing on the back of the screen's board where the
+feet land on either Pi (its only parts there are the socket and two near the
+middle)."""
+MIN_WALL = 1.25
+"""Plastic left round the pilot hole, all the way down it."""
 PILOT_D = 2.2
 """Hole for an M2.5 screw to cut its own thread in PLA or PETG."""
 PILOT_DEPTH = 5.0
 """Blind: an M2.5 x 6 screw through the Pi's 1.4 to 1.6 mm board goes about
-4.5 in. The foot end stays solid so the screw can't reach the screen."""
+4.5 in, so use nothing longer than 6. The foot end stays solid so the screw
+can't reach the screen."""

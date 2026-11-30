@@ -17,7 +17,7 @@ path = ["setup.sh", "maclock-build/**", ".github/workflows/**", ".github/scripts
 SPDX-FileCopyrightText = "2026 Wells Riley"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
-# Hardware: the boards, the bezel and the USB jig.
+# Hardware: the boards, the bezel, the USB jig and the Pi spacer.
 [[annotations]]
 path = ["maclock-pcb/**", "maclock-interposer/**", "maclock-screen-bezel/**", "maclock-usb-jig/**", "maclock-pi-spacer/**"]
 SPDX-FileCopyrightText = "2026 Wells Riley"

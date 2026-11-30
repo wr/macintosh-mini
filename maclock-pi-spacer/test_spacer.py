@@ -40,6 +40,12 @@ class TestSpacer(unittest.TestCase):
         below = Pos(0, 0, p.LENGTH - p.PILOT_DEPTH - 0.3) * Cylinder(p.PILOT_D / 2 - 0.05, 0.4)
         self.assertGreater(overlap(self.part, below), 0.5)
 
+    def test_even_wall_round_the_whole_screw_hole(self):
+        depth = p.PILOT_DEPTH + 0.2
+        ring = (Cylinder(p.PILOT_D / 2 + p.MIN_WALL, depth) - Cylinder(p.PILOT_D / 2 + 0.01, depth))
+        ring = Pos(0, 0, p.LENGTH - depth / 2) * ring
+        self.assertAlmostEqual(overlap(self.part, ring), ring.volume, delta=ring.volume * 1e-3)
+
     def test_top_sits_on_the_pis_ring_round_the_screw(self):
         bb = slice_box(self.part, p.LENGTH - 0.02)
         self.assertLessEqual(max(-bb.min.X, bb.max.X, -bb.min.Y, bb.max.Y), p.PI_HOLE_PAD_D / 2)
@@ -55,6 +61,7 @@ class TestSpacer(unittest.TestCase):
         bb = self.part.bounding_box()
         half = max(-bb.min.X, bb.max.X)
         # on a Zero 2 W the spacers stand just above the interposer's top corners
+        self.assertAlmostEqual(p.PI_TOP_HOLE_X - half - p.INTERPOSER_HALF_W, 0.57, places=6)
         self.assertGreaterEqual(p.PI_TOP_HOLE_X - half - p.INTERPOSER_HALF_W, 0.5)
 
 

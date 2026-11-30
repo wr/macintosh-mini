@@ -8,14 +8,14 @@ A small 3D-printed post that holds the top of the Raspberry Pi off the back of t
 
 | File | Purpose |
 | --- | --- |
-| `maclock-pi-spacer.stl` | Print two, standing on the wider end, at 0.2 mm layers with no supports. A brim helps them stay put. |
+| `maclock-pi-spacer.stl` | Print two, standing on the end without the hole, at 0.2 mm layers with no supports. A brim helps them stay put. |
 | `maclock-pi-spacer.step` | The same part as a solid, to open and edit in any CAD tool. |
 | `params.py`, `spacer.py` | The source: every dimension and where it comes from, and how the part is built from them ([build123d](https://github.com/gumyr/build123d)). |
 
 ## Fitting
 
-1. Screw one spacer onto each of the Pi's two top mounting holes (the pair farther from the GPIO header). Use an M2.5 × 6 mm screw from the back of the Pi. The screw cuts its own thread in the plastic.
-2. Before you tighten the screw, turn the spacer so its bottom end leans toward the Pi's header. On a Pi 3 A+ the top holes are only about 1 mm inside the screen's top edge. The lean puts the whole end on the screen's board instead of half over the edge.
+1. Screw one spacer onto each of the Pi's two top mounting holes (the pair farther from the GPIO header). Use an M2.5 × 6 mm screw (no longer) from the back of the Pi. The screw cuts its own thread in the plastic.
+2. Hold the spacer while you tighten, so its bottom end leans toward the Pi's header. If it turns with the screw, turn it back by hand. On a Pi 3 A+ the top holes are only about 1 mm inside the screen's top edge. The lean puts the whole end on the screen's board instead of half over the edge. On a Zero 2 W the direction doesn't matter.
 3. Plug the Pi onto the interposer. The spacers rest on the back of the screen.
 
 Each spacer is 16.94 mm long. That's the gap between the screen's board and the Pi once the Pi is fully seated in the interposer. If yours rattles or keeps the Pi from seating, scale the print's height to suit.
