@@ -5942,7 +5942,7 @@
 			(justify left bottom mirror)
 		)
 	)
-	(gr_text "interposer board"
+	(gr_text "Pi interposer"
 		(at 141.821893 94.308033 0)
 		(layer "B.SilkS")
 		(uuid "25caa6b7-d2ac-4a5c-9a9d-900908138e79")
