@@ -11,9 +11,10 @@ goes in from the top. -Y points to the Pi's header.
 
 # --- the stack between the screen's board and the Pi --------------------------
 
-SCREEN_SOCKET_H = 4.0
-"""The screen's GPIO socket, from Waveshare's 3D model of the 2.8-inch DPI LCD
-(2.8inch_DPI_LCD_3D_Drawing.zip, measured 2026-11-28)."""
+SCREEN_SOCKET_H = 3.9
+"""The screen's GPIO socket, measured on a real screen from the back of its
+board (2026-11-30). Waveshare's 3D model of the 2.8-inch DPI LCD
+(2.8inch_DPI_LCD_3D_Drawing.zip) says 4.0."""
 J3_PLASTIC = 2.54
 """The interposer's screen header (Liansheng PH-00695): its plastic stands
 2.54 off the board and rests on the screen's socket, its 3 mm pins all the way
@@ -26,7 +27,7 @@ C2685092."""
 PI_HEADER_BASE = 2.5
 """The plastic base of the Pi's own 2x20 header, which stops on J1."""
 LENGTH = SCREEN_SOCKET_H + J3_PLASTIC + INTERPOSER_T + J1_H + PI_HEADER_BASE
-"""From the back of the screen's board to the Pi's face: 17.74."""
+"""From the back of the screen's board to the Pi's face: 17.64."""
 
 # --- where the spacer lands ---------------------------------------------------
 

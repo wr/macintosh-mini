@@ -66,7 +66,7 @@ the tiny Mac boots System 7 or Mac OS 8. This repo holds the installer (`setup.s
   25 mm of room, both estimates; check on the first build). It is 52.06 mm wide like the P4 interposer's
   bottom strip and has no screw holes: two printed spacers (`maclock-pi-spacer/`) screw into the Pi's
   top holes and rest on the screen's board; nothing may overlap the main board's window
-  (a plastic piece rises 28 mm through it). The screen's own socket is only 4 mm tall and the main
+  (a plastic piece rises 28 mm through it). The screen's own socket is only 3.9 mm tall and the main
   board's back sits 1.2 mm in front of the screen's board, so pins stay short: 3 mm on the
   interposers' screen header (J3), 4 mm on the main board's link header (J4) into a 3.55 mm socket
   (J2). Standard 6 mm pins bottom out on the screen or hit the interposer. An interposer's J2

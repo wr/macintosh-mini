@@ -18,7 +18,7 @@ A small 3D-printed post that holds the top of the Raspberry Pi off the back of t
 2. Hold the spacer while you tighten, so its bottom end leans toward the Pi's header. If it turns with the screw, turn it back by hand. On a Pi 3 A+ the top holes are only about 1 mm inside the screen's top edge. The lean puts the whole end on the screen's board instead of half over the edge. On a Zero 2 W the direction doesn't matter.
 3. Plug the Pi onto the interposer. The spacers rest on the back of the screen.
 
-Each spacer is 17.74 mm long. That's the gap between the screen's board and the Pi once the Pi is fully seated in the interposer. If yours rattles or keeps the Pi from seating, scale the print's height to suit.
+Each spacer is 17.64 mm long. That's the gap between the screen's board and the Pi once the Pi is fully seated in the interposer. If yours rattles or keeps the Pi from seating, scale the print's height to suit.
 
 ## Changing it
 

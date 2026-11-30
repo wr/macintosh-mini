@@ -35,13 +35,13 @@ The board is drawn the way it sits in the Maclock: Pi mounted upside-down, seen 
 
 Both sides carry parts, so order two-sided assembly. J1's and J3's footprints (in `maclock-interposer.pretty`) follow their datasheets. J1 has 2.3 × 1.02 mm pads and two 1.2 mm holes for its pegs. J3 has 3.37 × 1.02 mm pads and two 1.8 mm holes for its pegs. Neither part's pegs come out the far side: J1's are 1.4 mm long and J3's reach about 1 mm into the board.
 
-The display's own socket is only 4 mm tall, so J3 has 3 mm pins: they go all the way in and the display sits flat on J3. A header with the usual 6 mm pins bottoms out on the display's board instead, with about 2 mm of bare pin showing.
+The display's own socket is only 3.9 mm tall, so J3 has 3 mm pins: they go all the way in and the display sits flat on J3. A header with the usual 6 mm pins bottoms out on the display's board instead, with about 2 mm of bare pin showing.
 
 ## Use
 
 Stack Pi → interposer → display, with the side marked `THIS SIDE FACING SCREEN` toward the display. Plug J2 straight onto the main board's `Link` header, `SDA` (J2's square pad) onto `SDA`. Each side's labels then line up with the other's.
 
-The interposer adds about 11.2 mm between the Pi and the display (7.1 mm socket + 1.6 mm PCB + 2.54 mm for J3's plastic, which rests on the display's socket). The Pi sits 6 mm lower than the display's socket, so a Pi 3 A+ ends about 2.5 mm above the display's top edge and a Zero 2 W about 23.5 mm below it. The board reaches 4.2 mm past the Pi's header edge. It has no screw holes. Two printed [spacers](../maclock-pi-spacer/) screw into the Pi's top mounting holes and rest on the back of the display, so the Pi is held at both ends. J2 stands 3.55 mm off the screen side. The main board's back sits about 1.2 mm in front of the display's board, so its link header (4 mm pins) goes 2.3 mm into J2, with about 1.7 mm of pin showing. A Dupont plug in J2 points toward the display; check it against your case and the display board.
+The interposer adds about 11.2 mm between the Pi and the display (7.1 mm socket + 1.6 mm PCB + 2.54 mm for J3's plastic, which rests on the display's socket). The Pi sits 6 mm lower than the display's socket, so a Pi 3 A+ ends about 2.5 mm above the display's top edge and a Zero 2 W about 23.5 mm below it. The board reaches 4.2 mm past the Pi's header edge. It has no screw holes. Two printed [spacers](../maclock-pi-spacer/) screw into the Pi's top mounting holes and rest on the back of the display, so the Pi is held at both ends. J2 stands 3.55 mm off the screen side. The main board's back sits about 1.2 mm in front of the display's board, so its link header (4 mm pins) goes 2.4 mm into J2, with about 1.6 mm of pin showing. A Dupont plug in J2 points toward the display; check it against your case and the display board.
 
 ## License
 
