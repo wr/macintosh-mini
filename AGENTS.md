@@ -50,7 +50,7 @@ the tiny Mac boots System 7 or Mac OS 8. This repo holds the installer (`setup.s
 | `emulators/` | Installing Basilisk II or SheepShaver by hand; the startup chimes. |
 | `maclock-pcb/README.md` | The breakout board: BOM and the PCBWay project. |
 | `maclock-interposer/README.md` | The GPIO interposer between the Pi and the screen. |
-| `maclock-screen-bezel/`, `maclock-usb-jig/` | Printed parts, each with its own README. |
+| `maclock-screen-bezel/`, `maclock-usb-jig/`, `maclock-pi-spacer/` | Printed parts, each with its own README. |
 | `disk-image/README.md` | Building, checking and uploading a new Mac OS 8.1 disk. |
 | `docs/setup-guide/` | The printed setup guide for finished Macs. |
 | `REUSE.toml` | Which licence covers each file. |
@@ -62,7 +62,9 @@ the tiny Mac boots System 7 or Mac OS 8. This repo holds the installer (`setup.s
   software isn't written. The GPIO interposer in `maclock-interposer/` is rev 2027.01 too: the
   same 8-pin link, I²C pull-ups to the Pi's 3.3 V on GPIO 10/11, INT on GPIO 27, red, 0.8 mm. It
   takes a Pi Zero 2 W or a Pi 3 A+: its Pi socket (J1, 7.1 mm) sits 6 mm below the screen's, just
-  above J2, so a 3 A+ clears the rear shell's handle; nothing may overlap the main board's window
+  above J2, so a 3 A+ clears the rear shell's handle. It is 52.06 mm wide like the P4 interposer's
+  bottom strip and has no screw holes: two printed spacers (`maclock-pi-spacer/`) screw into the Pi's
+  top holes and rest on the screen's board; nothing may overlap the main board's window
   (a plastic piece rises 28 mm through it). The screen's own socket is only 4 mm tall and the main
   board's back sits 1.2 mm in front of the screen's board, so pins stay short: 3 mm on the
   interposers' screen header (J3), 4 mm on the main board's link header (J4) into a 3.55 mm socket
@@ -151,7 +153,7 @@ same change; never commit a third-party file without a licence. Lint in a scratc
 cd maclock-build && python3 -m unittest            # the Pi helpers and pieces of setup.sh
 .github/scripts/test-emulators.sh                  # emulator pin plumbing
 cd disk-image && .venv/bin/python -m unittest -v   # disk recipe (venv per its README)
-cd maclock-screen-bezel && ./build.sh              # tests, then STEP + STL (same for maclock-usb-jig)
+cd maclock-screen-bezel && ./build.sh              # tests, then STEP + STL (same for maclock-usb-jig, maclock-pi-spacer)
 ```
 Anything an owner sees or hears on a Mini gets tried on a real Pi before it's called done.
 
@@ -163,7 +165,7 @@ emulators/          emulator notes and the startup chimes
 disk-image/         recipe for the Mac OS 8.1 disk on the Internet Archive
 maclock-pcb/        breakout board (KiCad 10)
 maclock-interposer/ GPIO interposer between the Pi and the screen (KiCad 10)
-maclock-screen-bezel/, maclock-usb-jig/   printed parts (build123d)
+maclock-screen-bezel/, maclock-usb-jig/, maclock-pi-spacer/   printed parts (build123d)
 docs/setup-guide/   printed setup guide
 .github/            emulator CI and the weekly upstream watch
 ```
