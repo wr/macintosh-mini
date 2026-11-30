@@ -8444,6 +8444,16 @@
 		)
 		(uuid "d58d5936-3e35-4ce0-bf7f-07702fdfc554")
 	)
+	(label "BATT_IN"
+		(at 342.9 97.79 90)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "dfe6cdb2-fd71-490f-afc0-ceebd9970393")
+	)
 	(label "INT"
 		(at 30.48 53.34 180)
 		(effects
@@ -12585,83 +12595,6 @@
 			(project "maclock-breakout"
 				(path "/4073cbd1-b7cf-4fb7-b392-207b756c9551"
 					(reference "#PWR007")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "power:+BATT")
-		(at 342.9 97.79 0)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
-		(uuid "5dbae8e2-6f90-442f-b655-9372d92f6632")
-		(property "Reference" "#PWR042"
-			(at 342.9 101.6 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "+BATT"
-			(at 342.9 94.234 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Footprint" ""
-			(at 342.9 97.79 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 342.9 97.79 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Description" "Power symbol creates a global label with name \"+BATT\""
-			(at 342.9 97.79 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "7d58bde5-ef0e-49fa-9a29-65abe574d1bd")
-		)
-		(instances
-			(project "maclock-breakout"
-				(path "/4073cbd1-b7cf-4fb7-b392-207b756c9551"
-					(reference "#PWR042")
 					(unit 1)
 				)
 			)
