@@ -18,15 +18,15 @@ J3_PLASTIC = 2.54
 """The interposer's screen header (Liansheng PH-00695): its plastic stands
 2.54 off the board and rests on the screen's socket, its 3 mm pins all the way
 in. From the datasheet, LCSC C2685180."""
-INTERPOSER_T = 0.8
-"""The interposer board, ordered 0.8 thick."""
+INTERPOSER_T = 1.6
+"""The interposer board, a standard 1.6 thick."""
 J1_H = 7.1
 """The interposer's Pi socket (Liansheng FH-00148), from its datasheet, LCSC
 C2685092."""
 PI_HEADER_BASE = 2.5
 """The plastic base of the Pi's own 2x20 header, which stops on J1."""
 LENGTH = SCREEN_SOCKET_H + J3_PLASTIC + INTERPOSER_T + J1_H + PI_HEADER_BASE
-"""From the back of the screen's board to the Pi's face: 16.94."""
+"""From the back of the screen's board to the Pi's face: 17.74."""
 
 # --- where the spacer lands ---------------------------------------------------
 

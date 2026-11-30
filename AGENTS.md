@@ -60,7 +60,7 @@ the tiny Mac boots System 7 or Mac OS 8. This repo holds the installer (`setup.s
   one-way switch, latching low-battery cutoff, TCA9554 input chip, MAX17048 gauge and an 8-pin
   link (SDA SCL GND 5V 5V GND INT AUDIO). Red solder mask. Not built or tested yet, and its
   software isn't written. The GPIO interposer in `maclock-interposer/` is rev 2027.01 too: the
-  same 8-pin link, I²C pull-ups to the Pi's 3.3 V on GPIO 10/11, INT on GPIO 27, red, 0.8 mm. It
+  same 8-pin link, I²C pull-ups to the Pi's 3.3 V on GPIO 10/11, INT on GPIO 27, red, 1.6 mm. It
   takes a Pi Zero 2 W or a Pi 3 A+: its Pi socket (J1, 7.1 mm) sits 6 mm below the screen's, just
   above J2, so a 3 A+ clears the rear shell's handle. It is 52.06 mm wide like the P4 interposer's
   bottom strip and has no screw holes: two printed spacers (`maclock-pi-spacer/`) screw into the Pi's

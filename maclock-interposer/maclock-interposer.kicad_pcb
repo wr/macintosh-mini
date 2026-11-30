@@ -3,7 +3,7 @@
 	(generator "pcbnew")
 	(generator_version "10.0")
 	(general
-		(thickness 0.8)
+		(thickness 1.6)
 		(legacy_teardrops no)
 	)
 	(paper "A4")

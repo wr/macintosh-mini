@@ -29,7 +29,7 @@ class TestSpacer(unittest.TestCase):
         self.assertEqual(len(self.part.solids()), 1)
 
     def test_fills_the_gap_between_screen_and_pi(self):
-        self.assertAlmostEqual(p.LENGTH, 16.94, places=6)
+        self.assertAlmostEqual(p.LENGTH, 17.74, places=6)
         bb = self.part.bounding_box()
         self.assertAlmostEqual(bb.min.Z, 0, places=3)
         self.assertAlmostEqual(bb.max.Z, p.LENGTH, places=3)
