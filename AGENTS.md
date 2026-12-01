@@ -57,9 +57,11 @@ Maclock Setup) and the recipe for our Mac OS 8.1 disk are in github.com/wr/maclo
 
 ## Web pages
 `mac-setup.service` serves the Wi-Fi and ROM setup pages and, once the Mac runs, the Settings page
-(port 80, `maclock-build/mac_setup_web.py`). `web_style.css` and `web_settings.js` come from the
-Macintosh Mini ESP32 repo (`main/`); change the look there first and copy it over, so the two
-builds' pages stay alike. The ESP32's Disks window and the Mac's screen aren't on the Pi yet.
+with its Disks window (port 80, `maclock-build/mac_setup_web.py`). `web_style.css`,
+`web_settings.js`, `web_disks.js` and `web_disks.css` come from the Macintosh Mini ESP32 repo
+(`main/`; the last is part of its `web_screen.css`); change the look there first and copy it over,
+so the two builds' pages stay alike. The Mac's disks are the `disk` lines in the emulator's prefs
+(`mac_disks.py`). The ESP32's view of the Mac's screen isn't on the Pi yet.
 
 ## Board revisions
 - `maclock-pcb/` holds rev 2027.01: one board for the Pi and ESP32-P4 builds, with a 5 V boost,

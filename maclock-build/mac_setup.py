@@ -363,6 +363,12 @@ class System:
         return any(_run(['pgrep', '-x', name]).returncode == 0
                    for name in ('BasiliskII', 'SheepShaver'))
 
+    def pause_emulator(self, on):
+        """Stops the emulator where it is, or lets it carry on: while a copy of
+        a disk is sent, so the copy is of one moment."""
+        for name in ('BasiliskII', 'SheepShaver'):
+            _run(['pkill', '-STOP' if on else '-CONT', '-x', name])
+
     def beep(self):
         self.sound('beep')
 
@@ -431,6 +437,7 @@ class Controller:
         self.chown = chown or self._chown_to_user
         self.lock = threading.RLock()
         self.settings = None   # mac_settings.Settings, on a Mini (serve() sets it)
+        self.disks = None      # mac_disks.Disks, likewise
 
         self.phase = None      # set by the first tick()
         self.reason = None     # first-run | button
@@ -765,12 +772,21 @@ class WebServer:
 
 # --- command line ------------------------------------------------------------
 def serve():
+    import mac_disks
     import mac_settings
     import mac_setup_web
     RUN_DIR.mkdir(parents=True, exist_ok=True)
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     controller = Controller(load_config(), NM(), System())
     controller.settings = mac_settings.Settings(controller.config, controller.system)
+    controller.disks = mac_disks.Disks(controller.config, controller.system,
+                                       STATE_DIR / 'disks-delete.json')
+    controller.system.pause_emulator(False)     # in case a copy was cut short by a restart of this
+    if not controller.system.emulator_running():
+        try:
+            controller.disks.delete_marked()    # marked before the Mini was last turned off
+        except Exception as e:
+            print(f'mac-setup: disks: {_describe(e)}', file=sys.stderr, flush=True)
     web = WebServer(controller, mac_setup_web.make_server)
     print(f'mac-setup running, hotspot name "{controller.ssid}"', flush=True)
     while True:
