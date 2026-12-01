@@ -156,7 +156,7 @@ A `BOARD` line in `/etc/macintosh-mini.conf` overrides the check:
 
 If you fit a rev 2027.01 board in a Mini that was already set up, change its line to `BOARD=auto` and restart. If you wire a rev 2027.01 board by hand, fit the three resistors the interposer has (2.2 kΩ from GPIO 10 and from GPIO 11 to 3.3 V, 10 kΩ from GPIO 27 to 3.3 V): the Pi's own pull-ups are much weaker and haven't been tried on this bus.
 
-None of this has run on a rev 2027.01 board yet. None had been built when it was written.
+None of this has run on a rev 2027.01 board yet. None had been built when it was written, and the board's own files are not on `main` yet: [`maclock-pcb/`](../maclock-pcb/) is still rev 2026.11.
 
 ---
 

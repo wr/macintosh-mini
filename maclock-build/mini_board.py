@@ -64,7 +64,8 @@ OVERLAY = 'maclock-2027'
 CHIP_LABEL_END = '-0020'      # the kernel names the chip "<bus>-0020"
 GAUGE_ADDR = 0x36
 
-# The input chip's lines (maclock-pcb/README.md).
+# The input chip's lines, from the rev 2027.01 board's README (that board
+# is not on main yet).
 LINE_DIAL_B = 0
 LINE_DIAL_A = 1
 LINE_SW2 = 2
