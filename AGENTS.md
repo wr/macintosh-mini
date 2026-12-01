@@ -2,7 +2,8 @@
 
 A Maclock alarm clock rebuilt around a Raspberry Pi Zero 2 W running Basilisk II or SheepShaver, so
 the tiny Mac boots System 7 or Mac OS 8. This repo holds the installer (`setup.sh` and
-`maclock-build/`), the breakout board, the printed parts and the recipe for our Mac OS 8.1 disk.
+`maclock-build/`), the breakout board and the printed parts. The Mac OS software (Maclock Status,
+Maclock Setup) and the recipe for our Mac OS 8.1 disk are in github.com/wr/maclock-software.
 
 **This file is current state only. Edit it in place; never append dated entries.** History is
 `git log` and Linear. When a fact here stops being true, change or delete it in the same commit.
@@ -36,8 +37,8 @@ the tiny Mac boots System 7 or Mac OS 8. This repo holds the installer (`setup.s
   to running out of memory). Bump `EMULATORS_RECIPE_REV` when `build-emulator.sh` changes what
   it builds.
 - Mac OS 8.1 disk: the image lives only on the Internet Archive (item `macos-8.1-basilisk-ii`);
-  `disk-image/` is the recipe. A new version gets a new file name and a re-pin of `DISK_DL_*` in
-  `setup.sh`. Never replace or re-upload an existing version: installers pin its checksum.
+  its recipe is `disk-image/` in github.com/wr/maclock-software. A new version gets a new file
+  name and a re-pin of `DISK_DL_*` in `setup.sh`. Never replace or re-upload an existing version: installers pin its checksum.
 
 ## Docs
 
@@ -51,7 +52,6 @@ the tiny Mac boots System 7 or Mac OS 8. This repo holds the installer (`setup.s
 | `maclock-pcb/README.md` | The breakout board: BOM and the PCBWay project. |
 | `maclock-interposer/README.md` | The GPIO interposer between the Pi and the screen. |
 | `maclock-screen-bezel/`, `maclock-usb-jig/` | Printed parts, each with its own README. |
-| `disk-image/README.md` | Building, checking and uploading a new Mac OS 8.1 disk. |
 | `docs/setup-guide/` | The printed setup guide for finished Macs. |
 | `REUSE.toml` | Which licence covers each file. |
 
@@ -137,7 +137,6 @@ same change; never commit a third-party file without a licence. Lint in a scratc
 ```bash
 cd maclock-build && python3 -m unittest            # the Pi helpers and pieces of setup.sh
 .github/scripts/test-emulators.sh                  # emulator pin plumbing
-cd disk-image && .venv/bin/python -m unittest -v   # disk recipe (venv per its README)
 cd maclock-screen-bezel && ./build.sh              # tests, then STEP + STL (same for maclock-usb-jig)
 ```
 Anything an owner sees or hears on a Mini gets tried on a real Pi before it's called done.
@@ -147,7 +146,6 @@ Anything an owner sees or hears on a Mini gets tried on a real Pi before it's ca
 setup.sh            the installer (curl | bash from main)
 maclock-build/      Pi helpers it installs (buttons, brightness, Wi-Fi setup, the link to Mac OS) and their tests
 emulators/          emulator notes and the startup chimes
-disk-image/         recipe for the Mac OS 8.1 disk on the Internet Archive
 maclock-pcb/        breakout board (KiCad 10)
 maclock-interposer/ GPIO interposer between the Pi and the screen (KiCad 10)
 maclock-screen-bezel/, maclock-usb-jig/   printed parts (build123d)
