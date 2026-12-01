@@ -385,6 +385,68 @@ class SpeakerAutoMute(unittest.TestCase):
         self.assertIn('systemctl is-enabled --quiet audio-gate.service', SETUP)
 
 
+class WebPage(unittest.TestCase):
+    """The Mac's web page is the owner's choice: asked on a new install and on
+    the first update from a version that didn't ask, kept after that."""
+
+    def pick(self, current, choice):
+        """Run pick_web_page with wt_menu answering `choice` (None = Cancel)."""
+        fake = ('wt_menu() { echo "default=$3" >&2; '
+                + ('return 1; }\n' if choice is None else f'echo {choice}; }}\n'))
+        script = (fake + function('pick_web_page') + 'WEB_PAGE=""\n'
+                  + f'if pick_web_page {current}; then echo "web=$WEB_PAGE"; '
+                  + 'else echo cancelled; fi\n')
+        r = subprocess.run(['bash', '-euo', 'pipefail', '-c', script], capture_output=True, text=True)
+        return r.stdout.strip(), r.stderr.strip()
+
+    def test_yes_is_preselected_unless_this_mac_has_it_off(self):
+        self.assertEqual(self.pick('""', 'Yes'), ('web=1', 'default=Yes'))
+        self.assertEqual(self.pick('""', 'No'), ('web=0', 'default=Yes'))
+        self.assertEqual(self.pick(1, 'No'), ('web=0', 'default=Yes'))
+        self.assertEqual(self.pick(0, 'Yes'), ('web=1', 'default=No'))
+
+    def test_cancel_leaves_the_choice_unmade(self):
+        self.assertEqual(self.pick('""', None)[0], 'cancelled')
+
+    def decide(self, installed, mode, flag='', emulator=1):
+        """The block that settles WEB_PAGE, with the prompt answering No."""
+        start = SETUP.index('# The web page comes with an emulator.')
+        block = SETUP[start:SETUP.index('\nfi\n', start) + 4]
+        script = ('pick_web_page() { echo "asked default=${1:-none}"; WEB_PAGE=0; }\n'
+                  'die() { echo "die: $*"; exit 1; }\n'
+                  f'INSTALL_SHEEPSHAVER=0 INSTALL_BASILISK={emulator} UPDATE_MODE={mode!r} '
+                  f'WEB_PAGE={flag!r} INSTALLED_WEB_PAGE={installed!r}\n'
+                  + block + 'echo "web=$WEB_PAGE"\n')
+        r = subprocess.run(['bash', '-euo', 'pipefail', '-c', script], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.split('\n')[:-1]
+
+    def test_new_install_asks(self):
+        self.assertEqual(self.decide('', ''), ['asked default=none', 'web=0'])
+
+    def test_update_from_a_version_that_never_asked_asks(self):
+        self.assertEqual(self.decide('', 'quick'), ['asked default=none', 'web=0'])
+
+    def test_update_keeps_the_owners_choice(self):
+        self.assertEqual(self.decide('1', 'quick'), ['web=1'])
+        self.assertEqual(self.decide('0', 'quick'), ['web=0'])
+
+    def test_edit_settings_or_a_flag_answers_for_the_update(self):
+        self.assertEqual(self.decide('', 'quick', flag='1'), ['web=1'])
+        self.assertEqual(self.decide('1', 'quick', flag='0'), ['web=0'])
+
+    def test_running_setup_again_asks_with_the_current_choice(self):
+        self.assertEqual(self.decide('0', ''), ['asked default=0', 'web=0'])
+
+    def test_hardware_only_leaves_it_unchosen(self):
+        self.assertEqual(self.decide('', '', emulator=0), ['web='])
+
+    def test_recorded_and_handed_to_the_service(self):
+        self.assertIn('WEB_PAGE=%s', function('record_install'))
+        self.assertIn('WEB=%s', SETUP)
+        self.assertIn('INSTALLED_WEB_PAGE=$(state_get WEB_PAGE)', SETUP)
+
+
 class WhatsNew(unittest.TestCase):
     """The update menu lists the changelog entries since the installed version."""
 
@@ -773,7 +835,7 @@ class BoardSetting(unittest.TestCase):
 
     RECORD = ('VERSION=9.9.9\nINSTALLED_EMULATOR=basilisk\nINSTALLED_MACLOCK=1\n'
               'INSTALL_BASILISK=0\nINSTALL_SHEEPSHAVER=0\nINSTALL_MACLOCK={maclock}\n'
-              'PERF=1\nBLUETOOTH=0\nAUDIO_GATE=0\nINSTALLED_BOARD={installed}\n{board}'
+              'PERF=1\nBLUETOOTH=0\nAUDIO_GATE=0\nWEB_PAGE=1\nINSTALLED_BOARD={installed}\n{board}'
               'record_install\n')
 
     def record(self, maclock, installed, board):

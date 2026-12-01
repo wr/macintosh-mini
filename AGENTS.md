@@ -61,7 +61,9 @@ with the Mac's screen and the Disks window (port 80, `maclock-build/mac_setup_we
 `web_*.css` and `web_*.js` files come from the Macintosh Mini ESP32 repo (`main/`; `web_disks.css`
 and `web_screen.css` are its `web_screen.css` in two parts). Change the look there first and copy
 it over, so the two builds' pages stay alike; each file's first lines say what the Pi's copy adds.
-The Mac's disks are the `disk` lines in the emulator's prefs (`mac_disks.py`). The screen is read
+The Settings page is the owner's choice: the installer asks (new installs, and the first update from
+a version that didn't ask), `WEB=0` in `/etc/mac-setup.conf` turns it off, and the setup pages are
+served either way. The Mac's disks are the `disk` lines in the emulator's prefs (`mac_disks.py`). The screen is read
 from the emulator's own memory (`/proc/<pid>/mem`, found by matching it against the window, at
 every colour depth; from the window itself only if that fails) and the mouse and keys go to the window through XTEST
 (`mac_screen.py`), by a reader that runs as the Mac's owner only while a page is open: root can't
