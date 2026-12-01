@@ -50,16 +50,16 @@ eval "$(settings)"
 declare -F emulators_tag >/dev/null || die "no emulator build settings block in $setup"
 tag=$(emulators_tag)
 
-# The four downloads, as setup.sh names them.
+# The downloads, as setup.sh names them: Basilisk II, plain and tuned.
 assets() {
   local emu perf
-  for emu in BasiliskII SheepShaver; do
+  for emu in BasiliskII; do
     for perf in 0 1; do echo "$emu-perf$perf.gz"; done
   done
 }
 
 # The pins setup.sh would get from SUMS ("<sha>  <file>" lines), one
-# "<asset> <sha>" per line, in assets order. Fails unless SUMS covers all four.
+# "<asset> <sha>" per line, in assets order. Fails unless SUMS covers them all.
 pins_from_sums() {
   local asset sha
   for asset in $(assets); do
@@ -117,7 +117,7 @@ notes() {
   [[ $sha =~ ^[0-9a-f]{40}$ ]] || die "notes needs this repository's 40-digit commit"
   upstream=${MACEMU_REPO%.git}
   cat <<EOF
-Basilisk II and SheepShaver for the [macintosh-mini installer](https://github.com/$repo), built for Raspberry Pi OS 13 (Debian 13 "trixie"), 64-bit. The installer downloads the one it needs, checks it against the checksum pinned in \`setup.sh\`, and compiles on the Pi instead if anything doesn't match. There's nothing to do with these files by hand.
+Basilisk II for the [macintosh-mini installer](https://github.com/$repo), built for Raspberry Pi OS 13 (Debian 13 "trixie"), 64-bit. The installer downloads the build it needs, checks it against the checksum pinned in \`setup.sh\`, and compiles on the Pi instead if anything doesn't match. There's nothing to do with these files by hand.
 
 - **Source:** [${upstream#https://github.com/} at \`${MACEMU_COMMIT:0:8}\`]($upstream/tree/$MACEMU_COMMIT), the complete source code for these binaries.
 - **Built by:** [\`.github/scripts/build-emulator.sh\`]($server/$repo/blob/$sha/.github/scripts/build-emulator.sh) with the settings in [\`setup.sh\`]($server/$repo/blob/$sha/setup.sh) at \`${sha:0:7}\`, in \`$EMULATORS_IMAGE\` on GitHub's arm64 runners${GITHUB_RUN_ID:+ ([this run]($server/$repo/actions/runs/$GITHUB_RUN_ID))}.
@@ -126,20 +126,16 @@ Basilisk II and SheepShaver for the [macintosh-mini installer](https://github.co
 | File | Built with |
 |---|---|
 EOF
-  for emu in BasiliskII SheepShaver; do
+  for emu in BasiliskII; do
     for perf in 0 1; do
-      if [[ $emu == BasiliskII ]]; then
-        name="Basilisk II"; cflags=$BASILISK_CFLAGS; configure="${BASILISK_CONFIGURE[*]}"
-      else
-        name="SheepShaver"; cflags=$SHEEPSHAVER_CFLAGS; configure="${SHEEPSHAVER_CONFIGURE[*]}"
-      fi
+      name="Basilisk II"; cflags=$BASILISK_CFLAGS; configure="${BASILISK_CONFIGURE[*]}"
       if [[ $perf -eq 1 ]]; then cflags+=" $PERF_CFLAGS"; name+=", tuned for the Pi Zero 2 W (performance option on)"; fi
       echo "| \`$emu-perf$perf.gz\` | $name: \`CFLAGS=\"$cflags\"\`, \`$configure\` |"
     done
   done
   cat <<EOF
 
-Basilisk II and SheepShaver are free software, released by their authors under the GNU General Public License, version 2 or (at your option) any later version. See \`COPYING\` in the source linked above.
+Basilisk II is free software, released by its authors under the GNU General Public License, version 2 or (at your option) any later version. See \`COPYING\` in the source linked above.
 EOF
 }
 

@@ -2,12 +2,11 @@
 
 Build and set up the emulator by hand. This is the second half of a manual install, after [setting up the Pi](../maclock-build/). You don't need it if you ran the [installer](../setup.sh), which does all of this for you.
 
-There are two emulators, both from [kanjitalk755's macemu](https://github.com/kanjitalk755/macemu). Pick one:
+The emulator is Basilisk II, from [kanjitalk755's macemu](https://github.com/kanjitalk755/macemu). It emulates a 68k Mac running System 7.0 to 8.1 and needs a 512 KB or 1 MB 68k ROM from a Mac IIci or Quadra (`064DC91D` is a common one). [Redundant Robot's emulator guide](https://www.redundantrobot.com/sheepshaver) explains which ROM to use and where to find it.
 
-- **Basilisk II**, the installer's default, emulates a 68k Mac running System 7.0 to 8.5 and is the fastest choice on a Pi Zero 2 W. It needs a 512 KB or 1 MB 68k ROM from a Mac IIci or Quadra (`064DC91D` is a common one).
-- **SheepShaver** emulates a PowerPC Mac running Mac OS 8.1 or later. It needs the 4 MB [PowerPC ROM](https://www.redundantrobot.com/sheepshaver) and is very slow on a Pi Zero, so choose it only for PowerPC-only software.
+Rename your ROM file to `ROM` and copy it and a disk image to your home folder on the Pi. The [build guide](https://wells.ee/projects/macintosh-mini/#5-install-the-software) lists the disk image formats that work.
 
-Rename your ROM file to `ROM` and copy it and a disk image to your home folder on the Pi. The [build guide](https://wells.ee/projects/macintosh-mini/#5-install-the-software) lists the disk image formats that work. Where the steps below differ between the two emulators, both versions are given.
+The installer used to offer SheepShaver, a PowerPC emulator, as well. It was very slow on a Pi Zero 2 W and is no longer installed; a Mac that already runs it keeps working and still gets the installer's other updates.
 
 ## 1. Dependencies
 
@@ -19,7 +18,7 @@ sudo apt install -y \
   labwc xwayland wlr-randr seatd alsa-utils git
 ```
 
-`libmpfr-dev` is for Basilisk II, which emulates the 68k FPU with MPFR. SheepShaver doesn't need it. `xwayland` is needed because the emulators run as X11 apps inside labwc, and Raspberry Pi OS's labwc no longer brings it in.
+`libmpfr-dev` is there because Basilisk II emulates the 68k FPU with MPFR. `xwayland` is needed because the emulator runs as an X11 app inside labwc, and Raspberry Pi OS's labwc no longer brings it in.
 
 Enable the seat manager and add yourself to the graphics groups. The seatd group is `_seatd` on Debian Trixie and `seat` on some older distros; use whichever exists:
 
@@ -32,17 +31,12 @@ Log out and back in (or reboot) so the new groups take effect.
 
 ## 2. Kernel settings
 
-Both emulators map the Mac's low-memory globals at address `0x0`, so they need `vm.mmap_min_addr=0`. SheepShaver also needs `vm.overcommit_memory=1` for the ~1.58 GB virtual reservation that `MEM_BULK` makes upfront; physical pages are still allocated lazily, on first touch.
+Basilisk II maps the Mac's low-memory globals at address `0x0`, so it needs `vm.mmap_min_addr=0`.
 
-Set these **before** building. Configure's SIGSEGV-recovery probe needs them too: if `mmap_min_addr` isn't 0 yet, the probe fails silently, the configure summary shows `Bad memory access recovery type ..: ` empty, and `sigsegv.cpp` won't compile.
+Set it **before** building. Configure's SIGSEGV-recovery probe needs it too: if `mmap_min_addr` isn't 0 yet, the probe fails silently, the configure summary shows `Bad memory access recovery type ..: ` empty, and `sigsegv.cpp` won't compile.
 
 ```bash
-# Basilisk II
 echo 'vm.mmap_min_addr=0' | sudo tee /etc/sysctl.d/60-basilisk.conf
-
-# SheepShaver
-printf 'vm.mmap_min_addr=0\nvm.overcommit_memory=1\n' | sudo tee /etc/sysctl.d/60-sheepshaver.conf
-
 sudo sysctl --system
 ```
 
@@ -55,8 +49,6 @@ git -C ~/macemu checkout b9a71d7a4ef109ef3b0a218a37481af37aa2974a
 
 That's the commit the installer builds (`MACEMU_COMMIT` in [`setup.sh`](../setup.sh)), which has the AppleTalk tunnel fixes. Newer commits may work too, but they haven't been tested on the Mac.
 
-Basilisk II:
-
 ```bash
 cd ~/macemu/BasiliskII/src/Unix
 CFLAGS="-g -O3 -mcpu=cortex-a53 -mtune=cortex-a53" \
@@ -68,22 +60,7 @@ sudo install -m755 BasiliskII /usr/local/bin/BasiliskII
 
 The JIT is x86-only, so on ARM Basilisk II runs as an interpreter. `--enable-vosf` redraws only the parts of the screen that changed, which makes the UI snappier, and is stable on this Pi.
 
-SheepShaver:
-
-```bash
-cd ~/macemu/SheepShaver
-make links
-cd src/Unix
-CFLAGS="-DMEM_BULK -g -O3 -mcpu=cortex-a53 -mtune=cortex-a53" \
-CXXFLAGS="-DMEM_BULK -g -O3 -mcpu=cortex-a53 -mtune=cortex-a53" \
-./autogen.sh --with-gtk=no
-make -j"$(nproc)"
-sudo install -m755 SheepShaver /usr/local/bin/SheepShaver
-```
-
-`-DMEM_BULK` is required on aarch64.
-
-For both:
+Also:
 
 - `--with-gtk=no` leaves out the emulator's GTK dialogs, so an alert is logged to the journal instead of opening a window nobody can click.
 - `-mcpu=cortex-a53` is a small speed-up on the Pi Zero 2 W. The installer adds it when its performance option is on, which it is by default.
@@ -127,10 +104,10 @@ EOF
 sudo chmod 755 /usr/local/bin/mac-session
 ```
 
-Then the launcher. Set `EMU` and `BIN` for your emulator on the first line; the rest is the same for both, and saves the launcher as `/usr/local/bin/basilisk.sh` or `sheepshaver.sh`.
+Then the launcher, saved as `/usr/local/bin/basilisk.sh`.
 
 ```bash
-EMU=basilisk BIN=BasiliskII   # SheepShaver: EMU=sheepshaver BIN=SheepShaver
+EMU=basilisk BIN=BasiliskII
 
 { printf '#!/bin/bash\nEMU=%s; BIN=%s\n' "$EMU" "$BIN"; cat <<'EOF'
 # Launches the emulator fullscreen via labwc on the current TTY.
@@ -190,7 +167,7 @@ The installer also does a few things this guide skips. All are in [`setup.sh`](.
 
 ## 5. Preferences
 
-**Basilisk II.** Save this as `~/.basilisk_ii_prefs`:
+Save this as `~/.basilisk_ii_prefs`:
 
 ```text
 disk <your-disk-image>.hda
@@ -215,26 +192,6 @@ ether slirp
 - `ramsize 134217728` is 128 MB, what the installer uses with its performance option on. Without it, the installer uses 64 MB (`67108864`).
 - **`modelid` must match the Mac OS version you boot.** `14` is a Quadra, required for System 7.5 and later, including Mac OS 8, which don't support the IIci's 68030; pair it with a 1 MB ROM such as `064DC91D`. `5` is a Mac IIci, right for System 7.0 and 7.1. The wrong one gives a sad Mac at boot: change the value and try again.
 
-**SheepShaver.** Save this as `~/.sheepshaver_prefs`:
-
-```text
-disk <your-disk-image>.hda
-rom ROM
-screen dga/640/480/16
-ramsize 134217728
-modelid 5
-cpu 4
-fpu true
-nogui true
-nosound false
-ether slirp
-ignoreillegal false
-sound_buffer 4096
-```
-
-- The `/16` at the end of the `screen` line is the bit depth: `1` for black and white, `8` for 256 colors or grayscale (set Monitors to Grays in Mac OS for true grayscale), `16` for thousands of colors. Mac OS also saves its own depth in the disk image, so if a setting doesn't take, set it in Monitors too.
-- `ramsize 134217728` (128 MB) and `sound_buffer 4096` are what the installer's performance option uses. Without it, the installer uses 64 MB (`67108864`) and no `sound_buffer` line.
-
 **Networking.** `ether slirp` gives the Mac networking through user-mode NAT, with no setup on the Pi. In Mac OS, set TCP/IP to DHCP. For file sharing, use the Chooser's Server IP Address button; AppleTalk doesn't cross slirp.
 
 ## 6. Start it at boot
@@ -251,10 +208,10 @@ EOF
 sudo systemctl daemon-reload
 ```
 
-Start the launcher when that login happens, with the same `EMU` and `BIN` as step 4:
+Start the launcher when that login happens:
 
 ```bash
-EMU=basilisk BIN=BasiliskII   # SheepShaver: EMU=sheepshaver BIN=SheepShaver
+EMU=basilisk BIN=BasiliskII
 
 cat >> ~/.profile <<EOF
 
@@ -282,13 +239,13 @@ sudo reboot
 
 The Pi logs in on `tty1`, `~/.profile` starts the launcher, and within a few seconds you should see the happy Mac.
 
-## Updating Basilisk II / SheepShaver
+## Updating Basilisk II
 
-This part is for maintainers. The installer builds both emulators from one pinned macemu commit, `MACEMU_COMMIT` in [`setup.sh`](../setup.sh), so every Mac runs the same, tested emulator. CI builds each pin once, and Macs download that build instead of compiling (they compile only if the download is missing or doesn't check out). Moving the pin makes every Mac replace its emulator on its next update, so move it only on purpose, as a normal installer release:
+This part is for maintainers. The installer builds Basilisk II from one pinned macemu commit, `MACEMU_COMMIT` in [`setup.sh`](../setup.sh), so every Mac runs the same, tested emulator. CI builds each pin once, and Macs download that build instead of compiling (they compile only if the download is missing or doesn't check out). Moving the pin makes every Mac replace its emulator on its next update, so move it only on purpose, as a normal installer release:
 
 1. **Have a reason.** A fix or feature in [kanjitalk755/macemu](https://github.com/kanjitalk755/macemu) that the Mac needs, not just a newer commit.
 2. **Make one PR** that moves `MACEMU_COMMIT` (and the commit in the [Build](#3-build) section above), bumps `VERSION` in `setup.sh`, and adds a [changelog](../CHANGELOG.md) line saying what's fixed and that the emulator is replaced once.
-3. **Let CI build it.** Pushing the branch starts the "Prebuilt emulators" workflow. It builds both emulators, plain and tuned, publishes them as a pre-release named `emulators-<commit>-<settings>`, and commits their checksums into `setup.sh` on the branch. That takes a few minutes. Pull its commit before pushing anything else to the branch. Changing the build flags in `setup.sh` works the same way. If you change what `.github/scripts/build-emulator.sh` builds, bump `EMULATORS_RECIPE_REV` in `setup.sh` too, or CI won't rebuild.
+3. **Let CI build it.** Pushing the branch starts the "Prebuilt emulators" workflow. It builds the emulator, plain and tuned, publishes the builds as a pre-release named `emulators-<commit>-<settings>`, and commits their checksums into `setup.sh` on the branch. That takes a few minutes. Pull its commit before pushing anything else to the branch. Changing the build flags in `setup.sh` works the same way. If you change what `.github/scripts/build-emulator.sh` builds, bump `EMULATORS_RECIPE_REV` in `setup.sh` too, or CI won't rebuild.
 4. **Test it on a Pi** that already runs the emulator, with the installer from the PR's branch:
 
    ```bash
@@ -299,7 +256,5 @@ This part is for maintainers. The installer builds both emulators from one pinne
    - The Mac boots and plays its startup chime.
    - It gets online: a page loads in the browser.
    - It prints over AppleTalk: pick a printer in the Chooser, such as an AirWriter, and print a page.
-
-   Test SheepShaver too if the change touches its code.
 5. **Merge the PR to main.** That is the release: every Mac fetches the installer from main.
 6. **Tag the merge** `vX.Y.Z`, matching `VERSION`.

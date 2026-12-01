@@ -7,13 +7,15 @@
 # Run on the Pi (or `curl … | bash`). Idempotent. Reboots at the end.
 #
 # Place a ROM and a disk image in $HOME before running:
-#   BasiliskII  (68k, Mac OS 7):     512 KB or 1 MB 68k ROM
-#   SheepShaver (PowerPC, OS 8.1+):  4 MB PPC ROM
+#   a 512 KB or 1 MB 68k ROM for Basilisk II (System 7 to Mac OS 8.1)
 # and a disk image: *.hda, *.dsk, *.img, *.hfv or *.sparsebundle
 # (with no disk image, a new Basilisk II install offers to download ours).
 #
+# SheepShaver is no longer installed. A Mac that already runs it keeps it as
+# it is (see FROZEN_SHEEPSHAVER) and still gets everything else an update brings.
+#
 # Flags (skip prompts):
-#   --all | --all-basilisk | --maclock | --sheepshaver | --basilisk
+#   --all-basilisk | --maclock | --basilisk
 #   --chime <name>      e.g. StartupMacII (default)
 #   --color <mode>      Color | Grayscale | "Black & White"  (also accepts color/grayscale/bw)
 #   --modelid <n>       BasiliskII modelid: 5 (Mac IIci, System 7.0-7.1) or 14 (Quadra, 7.5+/OS 8)
@@ -66,9 +68,9 @@ set -euo pipefail
 
 REPO_BRANCH="main"   # --branch: test an unmerged branch on a real Pi
 REPO_RAW="https://raw.githubusercontent.com/wr/macintosh-mini/$REPO_BRANCH"
-VERSION="1.13.0"
+VERSION="1.14.0"
 
-# SheepShaver paths (DISK_IMAGE is auto-discovered or set via --disk)
+# Emulator paths (DISK_IMAGE is auto-discovered or set via --disk)
 DISK_IMAGE=""
 ROM_FILE="ROM"
 CHIME_FILE="chime.wav"
@@ -78,9 +80,8 @@ MACEMU_DIR="$HOME/macemu"
 # an AirWriter and stay online.
 MACEMU_REPO="https://github.com/kanjitalk755/macemu.git"
 MACEMU_COMMIT="b9a71d7a4ef109ef3b0a218a37481af37aa2974a"
-# What each installed emulator was built from (see needs_build).
+# What the installed emulator was built from (see needs_build).
 BASILISK_STAMP=/usr/local/share/macintosh-mini/basilisk.commit
-SHEEPSHAVER_STAMP=/usr/local/share/macintosh-mini/sheepshaver.commit
 # Our clean Mac OS 8.1 disk for Basilisk II (disk-image/ in this repo), offered
 # when $HOME has no disk image. Each version is a new file: pin all four.
 DISK_DL_VERSION="2026.10.1"
@@ -88,7 +89,7 @@ DISK_DL_URL="https://archive.org/download/macos-8.1-basilisk-ii/macos-8.1-basili
 DISK_DL_SHA256="ce6ee4ba5294182535d20bf6639f64415376e4420b3473167803315e615c97fa"
 DISK_DL_MB=52
 
-# How both emulators are built, on the Pi and by CI: CI reads this block (and
+# How the emulator is built, on the Pi and by CI: CI reads this block (and
 # MACEMU_REPO/MACEMU_COMMIT above) from this file and builds the same way in
 # .github/scripts/build-emulator.sh, so keep it self-contained.
 # >>> emulator build settings >>>
@@ -100,8 +101,6 @@ BASILISK_CFLAGS="-g -O3"
 # get re-blitted — meaningfully snappier UI, and stable on this Pi's aarch64.
 BASILISK_CONFIGURE=(--enable-sdl-video --enable-sdl-audio
   --disable-jit-compiler --enable-vosf --with-gtk=no)
-SHEEPSHAVER_CFLAGS="-DMEM_BULK -g -O3"
-SHEEPSHAVER_CONFIGURE=(--with-gtk=no)
 PERF_CFLAGS="-mcpu=cortex-a53 -mtune=cortex-a53"   # added by the performance option
 EMULATORS_IMAGE="debian:trixie"   # CI builds in this, to match Raspberry Pi OS 13
 EMULATORS_RECIPE_REV=1   # bump when build-emulator.sh changes what it builds
@@ -111,15 +110,14 @@ EMULATORS_RECIPE_REV=1   # bump when build-emulator.sh changes what it builds
 # was built from exactly its pin and settings.
 emulators_recipe() {
   printf '%s\n' "$MACEMU_REPO" "$MACEMU_COMMIT" "${MACEMU_BUILD_PKGS[*]}" \
-    "$BASILISK_CFLAGS" "${BASILISK_CONFIGURE[*]}" "$SHEEPSHAVER_CFLAGS" \
-    "${SHEEPSHAVER_CONFIGURE[*]}" "$PERF_CFLAGS" "$EMULATORS_IMAGE" \
+    "$BASILISK_CFLAGS" "${BASILISK_CONFIGURE[*]}" "$PERF_CFLAGS" "$EMULATORS_IMAGE" \
     "$EMULATORS_RECIPE_REV" | sha256sum | cut -c1-8
 }
 emulators_tag() { echo "emulators-${MACEMU_COMMIT:0:7}-$(emulators_recipe)"; }
 
 # An emulator binary is usable when every library it needs is there and it
-# starts: both print their usage and exit on --help (SheepShaver opens SDL
-# first, hence the dummy drivers, which need no screen or sound card).
+# starts: it prints its usage and exits on --help (the dummy drivers need no
+# screen or sound card, should it open SDL first).
 check_emulator() {
   local out
   if ldd "$1" | grep 'not found'; then return 1; fi
@@ -128,7 +126,7 @@ check_emulator() {
   grep -q 'Build Date' <<<"$out" || { echo "$out" | tail -n 5; return 1; }
 }
 
-# The download for emulator $1 (BasiliskII or SheepShaver) at the current
+# The download for emulator $1 (BasiliskII) at the current
 # performance setting, and its checksum from the pins below.
 prebuilt_asset() { echo "$1-perf${PERF:-0}.gz"; }
 prebuilt_sha() {
@@ -407,23 +405,6 @@ find_disks() {
 
 # Verify ROM and at least one disk image exist in $HOME. Idempotent —
 # safe to call multiple times.
-check_sheepshaver_assets() {
-  [[ -f "$HOME/.sheepshaver_prefs" ]] && return 0   # existing install -> update, keep config
-  if [[ $HOTSPOT_SETUP -ne 1 ]]; then   # --hotspot-setup: the new owner adds the ROM
-    [[ -f "$HOME/$ROM_FILE" ]] || die "Missing $HOME/$ROM_FILE — copy it over before running"
-    local rom_size; rom_size=$(wc -c < "$HOME/$ROM_FILE")
-    if [[ $rom_size -eq 524288 || $rom_size -eq 1048576 ]]; then
-      die "ROM is $rom_size bytes (a 68k ROM) — SheepShaver needs the 4 MB PowerPC ROM"
-    fi
-  fi
-  if [[ -n $DISK_IMAGE ]]; then
-    [[ -e "$HOME/$DISK_IMAGE" ]] || die "Missing $HOME/$DISK_IMAGE (passed via --disk)"
-  else
-    find_disks
-    [[ ${#DISKS[@]} -gt 0 ]] || die "No disk image ($DISK_TYPES) found in $HOME — copy one over before running"
-  fi
-}
-
 # Verify a 68k ROM exists for BasiliskII, and the disk passed with --disk. The
 # 68k ROM is 512 KB or 1 MB; reject the 4 MB PPC ROM, a common mix-up.
 check_basilisk_assets() {
@@ -510,11 +491,10 @@ MAC
 write_preflight() {
   sudo tee /usr/local/bin/mac-preflight >/dev/null <<'PREFLIGHT'
 #!/bin/bash
-# Usage: mac-preflight basilisk|sheepshaver. Exit 0 = ready to boot,
+# Usage: mac-preflight basilisk. Exit 0 = ready to boot,
 # 2 = only the ROM is missing.
 case $1 in
   basilisk)    prefs=$HOME/.basilisk_ii_prefs; sizes="524288 1048576" ;;
-  sheepshaver) prefs=$HOME/.sheepshaver_prefs; sizes="4194304" ;;
   *) echo "mac-preflight: unknown emulator '$1'" >&2; exit 1 ;;
 esac
 get() { sed -n "s/^$1 //p" "$prefs" 2>/dev/null | head -1; }
@@ -578,7 +558,6 @@ setup_suffix() {
 # nothing. Safe under `set -e -o pipefail` when a prefs file is missing.
 installed_rom_path() {
   local prefs=$HOME/.basilisk_ii_prefs rom
-  [[ $INSTALL_SHEEPSHAVER -eq 1 ]] && prefs=$HOME/.sheepshaver_prefs
   rom=$(sed -n 's/^rom //p' "$prefs" 2>/dev/null | head -1) || true
   [[ -n $rom && $rom != /* ]] && rom=$HOME/$rom
   printf '%s' "$rom"
@@ -599,8 +578,12 @@ EOF
 
 # --- Argument parsing ------------------------------------------------------
 INSTALL_MACLOCK=0
-INSTALL_SHEEPSHAVER=0
 INSTALL_BASILISK=0
+# 1 = this Mac already runs SheepShaver, which the installer stopped offering
+# in 1.14.0, and this run is an update. Its emulator, launcher and prefs are
+# left exactly as they are; the web page, mini-link and the Maclock hardware
+# still update. Set from the install record, never by a flag.
+FROZEN_SHEEPSHAVER=0
 CHIME_NAME=""
 COLOR_MODE=""
 MODELID=""   # BasiliskII only: 5 (Mac IIci) or 14 (Quadra)
@@ -621,10 +604,10 @@ SKIP_PI_CHECK=0    # 1 = --skip-pi-check: run on something that isn't a Pi
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --all)           INSTALL_MACLOCK=1; INSTALL_SHEEPSHAVER=1; shift ;;
+    --all|--sheepshaver)
+      die "SheepShaver is no longer installed ($1). A Mac that already runs it keeps it: run the installer with no emulator flag to update. For Basilisk II use --all-basilisk or --basilisk." ;;
     --all-basilisk)  INSTALL_MACLOCK=1; INSTALL_BASILISK=1; shift ;;
     --maclock)       INSTALL_MACLOCK=1; shift ;;
-    --sheepshaver)   INSTALL_SHEEPSHAVER=1; shift ;;
     --basilisk)      INSTALL_BASILISK=1; shift ;;
     --chime)         CHIME_NAME=$2; shift 2 ;;
     --color)         COLOR_MODE=$2; shift 2 ;;
@@ -666,8 +649,7 @@ NIGHT_CLOCK='([01][0-9]|2[0-3]):[0-5][0-9]'
 
 # A Mac prepared for phone setup gets Basilisk II and the Maclock hardware
 # unless the command says otherwise.
-if [[ $HOTSPOT_SETUP -eq 1 && $INSTALL_MACLOCK -eq 0 && $INSTALL_SHEEPSHAVER -eq 0 \
-      && $INSTALL_BASILISK -eq 0 ]]; then
+if [[ $HOTSPOT_SETUP -eq 1 && $INSTALL_MACLOCK -eq 0 && $INSTALL_BASILISK -eq 0 ]]; then
   INSTALL_MACLOCK=1; INSTALL_BASILISK=1
 fi
 
@@ -686,7 +668,6 @@ printf '  log: %s%s\n' "$LOG_FILE" "$([[ $DEBUG -eq 1 ]] && echo '  [debug mode:
 
 # Pre-flight asset check — bail out before any sudo prompt or apt install
 # if an emulator was requested via flag but its ROM/disk is missing.
-[[ $INSTALL_SHEEPSHAVER -eq 1 ]] && check_sheepshaver_assets
 [[ $INSTALL_BASILISK    -eq 1 ]] && check_basilisk_assets
 
 ensure_sudo
@@ -762,40 +743,33 @@ UPDATE_MODE=""   # "" = fresh install or flags given, quick = keep settings
 # menu and prefs prompts below skip; the update menu itself is shown later (at
 # the reconfigure step), once the emulator settings editor it opens is defined.
 IS_UPDATE=0
-if [[ $INSTALL_MACLOCK -eq 0 && $INSTALL_SHEEPSHAVER -eq 0 && $INSTALL_BASILISK -eq 0 \
+if [[ $INSTALL_MACLOCK -eq 0 && $INSTALL_BASILISK -eq 0 \
       && ( -n $INSTALLED_MACLOCK || -n $INSTALLED_EMULATOR ) ]]; then
   IS_UPDATE=1
   [[ $INSTALLED_MACLOCK == 1 ]] && INSTALL_MACLOCK=1
   case "$INSTALLED_EMULATOR" in
     basilisk)    INSTALL_BASILISK=1 ;;
-    sheepshaver) INSTALL_SHEEPSHAVER=1 ;;
+    sheepshaver) FROZEN_SHEEPSHAVER=1 ;;
   esac
 fi
 
 # --- Whiptail prompts ------------------------------------------------------
-if [[ $INSTALL_MACLOCK -eq 0 && $INSTALL_SHEEPSHAVER -eq 0 && $INSTALL_BASILISK -eq 0 ]]; then
+if [[ $INSTALL_MACLOCK -eq 0 && $INSTALL_BASILISK -eq 0 && $FROZEN_SHEEPSHAVER -eq 0 ]]; then
   # Single-column menu (label = tag, blank item).
   opt_full="Basilisk II + Maclock hardware (default)"
-  opt_ppc="SheepShaver + Maclock hardware (laggy)"
   opt_hw="Maclock hardware only"
   opt_b2="Basilisk II only"
-  opt_ss="SheepShaver only"
-  CHOICE=$(wt_menu "Macintosh Mini Installer v$VERSION" "" "$opt_full" 5 \
+  CHOICE=$(wt_menu "Macintosh Mini Installer v$VERSION" "" "$opt_full" 3 \
     "$opt_full" "" \
-    "$opt_ppc" "" \
     "$opt_hw" "" \
-    "$opt_b2" "" \
-    "$opt_ss" "") || die "Cancelled"
+    "$opt_b2" "") || die "Cancelled"
   case "$CHOICE" in
     "$opt_full") INSTALL_MACLOCK=1; INSTALL_BASILISK=1 ;;
-    "$opt_ppc")  INSTALL_MACLOCK=1; INSTALL_SHEEPSHAVER=1 ;;
     "$opt_hw")   INSTALL_MACLOCK=1 ;;
     "$opt_b2")   INSTALL_BASILISK=1 ;;
-    "$opt_ss")   INSTALL_SHEEPSHAVER=1 ;;
     *)           die "Cancelled" ;;
   esac
   # User just chose an emulator via the menu — re-check assets now.
-  [[ $INSTALL_SHEEPSHAVER -eq 1 ]] && check_sheepshaver_assets
   [[ $INSTALL_BASILISK    -eq 1 ]] && check_basilisk_assets
 fi
 
@@ -803,16 +777,15 @@ fi
 # user's prefs and skip the disk/chime/color prompts that only feed them.
 NEED_PREFS=0
 [[ $INSTALL_BASILISK    -eq 1 && ! -f $HOME/.basilisk_ii_prefs ]] && NEED_PREFS=1
-[[ $INSTALL_SHEEPSHAVER -eq 1 && ! -f $HOME/.sheepshaver_prefs ]] && NEED_PREFS=1
 
 # Disk image — auto-discover in $HOME (see find_disks), prompt if multiple,
 # use as-is.
-if [[ ($INSTALL_SHEEPSHAVER -eq 1 || $INSTALL_BASILISK -eq 1) && -z $DISK_IMAGE && $NEED_PREFS -eq 1 ]]; then
+if [[ $INSTALL_BASILISK -eq 1 && -z $DISK_IMAGE && $NEED_PREFS -eq 1 ]]; then
   find_disks
   HDA_PATHS=("${DISKS[@]}")
   if [[ ${#HDA_PATHS[@]} -eq 0 ]]; then
-    # Our disk is Mac OS 8.1 for Basilisk II as a Quadra; SheepShaver doesn't get the offer.
-    if [[ $INSTALL_BASILISK -eq 1 && $INSTALL_SHEEPSHAVER -eq 0 ]] && offer_disk_image; then
+    # Our disk is Mac OS 8.1 for Basilisk II as a Quadra.
+    if offer_disk_image; then
       [[ ${MODELID:-14} -ne 14 ]] && warn "Mac OS 8.1 needs a Quadra: using modelid 14, not $MODELID"
       MODELID=14
     else
@@ -832,7 +805,7 @@ if [[ ($INSTALL_SHEEPSHAVER -eq 1 || $INSTALL_BASILISK -eq 1) && -z $DISK_IMAGE 
 fi
 
 # Chime — show clean tags, resolve to filename via lookup
-if [[ ($INSTALL_SHEEPSHAVER -eq 1 || $INSTALL_BASILISK -eq 1) && -z $CHIME_NAME && $NEED_PREFS -eq 1 ]]; then
+if [[ $INSTALL_BASILISK -eq 1 && -z $CHIME_NAME && $NEED_PREFS -eq 1 ]]; then
   WT_ARGS=()
   for entry in "${CHIMES_DATA[@]}"; do
     IFS='|' read -r tag desc _ <<< "$entry"
@@ -859,11 +832,9 @@ if [[ -z ${CHIME_TAG:-} && $NEED_PREFS -eq 1 ]]; then
 fi
 [[ -n ${CHIME_TAG:-} ]] && printf '%s\n' "$CHIME_TAG" > "$HOME/.macintosh_chime"
 
-# Color — BasiliskII defaults to 8-bit (lighter), SheepShaver to 16-bit.
-if [[ ($INSTALL_SHEEPSHAVER -eq 1 || $INSTALL_BASILISK -eq 1) && -z $COLOR_MODE && $NEED_PREFS -eq 1 ]]; then
-  color_default="Color"
-  [[ $INSTALL_BASILISK -eq 1 ]] && color_default="Grayscale"
-  COLOR_MODE=$(wt_menu "Color mode" "Color depth:" "$color_default" 3 \
+# Color — the prompt defaults to 8-bit (lighter).
+if [[ $INSTALL_BASILISK -eq 1 && -z $COLOR_MODE && $NEED_PREFS -eq 1 ]]; then
+  COLOR_MODE=$(wt_menu "Color mode" "Color depth:" "Grayscale" 3 \
     "Color"          "16-bit" \
     "Grayscale"      "8-bit" \
     "Black & White"  "1-bit") || die "Cancelled"
@@ -1234,7 +1205,7 @@ if [[ $IS_UPDATE -eq 1 ]]; then
       "$opt_up") break ;;
       "$opt_edit")
         if   [[ $INSTALL_BASILISK    -eq 1 ]]; then configure_existing "$HOME/.basilisk_ii_prefs" 1
-        elif [[ $INSTALL_SHEEPSHAVER -eq 1 ]]; then configure_existing "$HOME/.sheepshaver_prefs" 0
+        elif [[ $FROZEN_SHEEPSHAVER  -eq 1 ]]; then configure_existing "$HOME/.sheepshaver_prefs" 0
         else configure_existing "" 0
         fi ;;
       *) exit 0 ;;
@@ -1245,8 +1216,6 @@ if [[ $IS_UPDATE -eq 1 ]]; then
   [[ -z $NEW_HOSTNAME ]] && NEW_HOSTNAME=$(hostname)
 elif [[ $NEED_PREFS -eq 0 && $INSTALL_BASILISK -eq 1 ]]; then
   configure_existing "$HOME/.basilisk_ii_prefs" 1
-elif [[ $NEED_PREFS -eq 0 && $INSTALL_SHEEPSHAVER -eq 1 ]]; then
-  configure_existing "$HOME/.sheepshaver_prefs" 0
 fi
 
 # Bluetooth: on unless asked otherwise. No prompt — a re-run keeps what the
@@ -1375,15 +1344,12 @@ TOTAL_STEPS=4   # apt update, apt install, patch_cmdline, record_install
 [[ -n $NEW_HOSTNAME && $NEW_HOSTNAME != "$CUR_HOSTNAME" ]] && TOTAL_STEPS=$((TOTAL_STEPS+1))
 [[ -n $TIMEZONE ]] && TOTAL_STEPS=$((TOTAL_STEPS+1))
 [[ $INSTALL_MACLOCK -eq 1 ]] && TOTAL_STEPS=$((TOTAL_STEPS+8))
-if [[ $INSTALL_SHEEPSHAVER -eq 1 ]]; then
-  TOTAL_STEPS=$((TOTAL_STEPS + 8 + $(emu_steps SheepShaver /usr/local/bin/SheepShaver "$SHEEPSHAVER_STAMP")))
-fi
 if [[ $INSTALL_BASILISK -eq 1 ]]; then
   TOTAL_STEPS=$((TOTAL_STEPS + 8 + $(emu_steps BasiliskII /usr/local/bin/BasiliskII "$BASILISK_STAMP")))
 fi
 [[ $PERF -eq 1 ]] && TOTAL_STEPS=$((TOTAL_STEPS+2))
 TOTAL_STEPS=$((TOTAL_STEPS+1))   # bluetooth
-[[ $INSTALL_SHEEPSHAVER -eq 1 || $INSTALL_BASILISK -eq 1 ]] && TOTAL_STEPS=$((TOTAL_STEPS+2))   # Wi-Fi setup, mini-link
+[[ $FROZEN_SHEEPSHAVER -eq 1 || $INSTALL_BASILISK -eq 1 ]] && TOTAL_STEPS=$((TOTAL_STEPS+2))   # Wi-Fi setup, mini-link
 
 # --- Open the gauge --------------------------------------------------------
 start_gauge
@@ -1439,7 +1405,7 @@ fi
 
 # --- apt packages ---------------------------------------------------------
 APT_PKGS=(curl git iw qrencode dnsmasq-base)
-if [[ $INSTALL_SHEEPSHAVER -eq 1 || $INSTALL_BASILISK -eq 1 ]]; then
+if [[ $FROZEN_SHEEPSHAVER -eq 1 || $INSTALL_BASILISK -eq 1 ]]; then
   # xwayland by name: the launchers run the emulators as X11 clients
   # (SDL_VIDEODRIVER=x11), and Raspberry Pi's labwc stopped depending on it in
   # 0.20.2 (2026-09-29). Naming it also marks it manually installed, so
@@ -1895,206 +1861,6 @@ STATE
 fi
 
 # =========================================================================
-# SheepShaver — emulator + kiosk autostart
-# =========================================================================
-if [[ $INSTALL_SHEEPSHAVER -eq 1 ]]; then
-  enable_seatd() {
-    sudo systemctl enable --now seatd || return $?
-    # Only add groups that actually exist — usermod aborts if any listed
-    # group is missing, and distros vary on which of these they ship.
-    local groups="" g
-    for g in seat _seatd video input render; do
-      getent group "$g" >/dev/null 2>&1 && groups="${groups:+$groups,}$g"
-    done
-    if [[ -n $groups ]]; then
-      sudo usermod -aG "$groups" "$USER"
-    fi
-  }
-  run "[sheepshaver] Enabling seatd; adding $USER to graphics groups" enable_seatd
-
-  # Sysctls must be active *before* configure runs — its SIGSEGV recovery
-  # probe mmaps low addresses, which requires vm.mmap_min_addr=0.
-  write_sysctl() {
-    sudo tee /etc/sysctl.d/60-sheepshaver.conf >/dev/null <<'SYSCTL'
-vm.mmap_min_addr=0
-vm.overcommit_memory=1
-SYSCTL
-    sudo sysctl --system >/dev/null
-  }
-  run "[sheepshaver] Writing sysctls (mmap_min_addr, overcommit)" write_sysctl
-
-  if [[ $NEED_PREFS -eq 1 ]]; then
-    run "[sheepshaver] Fetching chime: $CHIME_NAME" curl -fL --retry 3 \
-      -o "$HOME/$CHIME_FILE" "$REPO_RAW/emulators/chimes/${CHIME_NAME}.wav"
-    run "[sheepshaver] Fetching crash sound: $CRASH_NAME" curl -fL --retry 3 \
-      -o "$HOME/crash.wav" "$REPO_RAW/emulators/chimes/${CRASH_NAME}.wav"
-  fi
-
-  if ! needs_build /usr/local/bin/SheepShaver "$SHEEPSHAVER_STAMP"; then
-    : # already installed; no steps consumed
-  elif prebuilt_available SheepShaver &&
-       try_run "[sheepshaver] Downloading SheepShaver (built by GitHub)" \
-         install_prebuilt SheepShaver "$SHEEPSHAVER_STAMP"; then
-    : # downloaded and checked
-  else
-    # Compile it here. If a download was on offer, the step count assumed it.
-    prebuilt_available SheepShaver && TOTAL_STEPS=$((TOTAL_STEPS + EMU_BUILD_STEPS))
-    run "[sheepshaver] Installing build tools" install_build_tools
-    run "[sheepshaver] Fetching macemu (pinned: AppleTalk tunnel fixes)" checkout_macemu
-
-    prepare_build() {
-      cd "$MACEMU_DIR/SheepShaver" || return $?
-      make links || return $?
-      cd src/Unix || return $?
-      make distclean >/dev/null 2>&1 || true   # existing clone: drop old configure
-      local cflags=$SHEEPSHAVER_CFLAGS
-      [[ $PERF -eq 1 ]] && cflags+=" $PERF_CFLAGS"
-      CFLAGS="$cflags" CXXFLAGS="$cflags" \
-      ./autogen.sh "${SHEEPSHAVER_CONFIGURE[@]}" || return $?
-    }
-    run "[sheepshaver] Configuring build (no GTK)" prepare_build
-
-    do_build() {
-      cd "$MACEMU_DIR/SheepShaver/src/Unix" || return $?
-      make -j"$(nproc)" || return $?
-    }
-    run_long "[sheepshaver] Building SheepShaver (be patient!)" do_build
-
-    run "[sheepshaver] Installing SheepShaver binary" \
-      sudo install -m755 "$MACEMU_DIR/SheepShaver/src/Unix/SheepShaver" /usr/local/bin/SheepShaver
-    run "[sheepshaver] Recording the build" record_build "$SHEEPSHAVER_STAMP"
-  fi
-
-  install_launcher() {
-    write_labwc_kiosk
-    sudo tee /usr/local/bin/sheepshaver.sh >/dev/null <<'LAUNCHER'
-#!/bin/bash
-# Launches SheepShaver fullscreen via labwc on the current TTY.
-# Relaunch: exit 0 (Mac Shut Down) or 143 (double-reset) -> Pi prompt;
-# crash -> relaunch; Mac Restart reboots the VM in place.
-ulimit -c 0   # no core dumps when killed abruptly (reset stops labwc mid-render)
-clear 2>/dev/null
-printf '\033[?25l' 2>/dev/null
-setterm --cursor off 2>/dev/null || true
-
-export XDG_RUNTIME_DIR=/tmp/runtime
-export LIBSEAT_BACKEND=seatd
-export SDL_VIDEODRIVER=x11
-mkdir -p "$XDG_RUNTIME_DIR"
-chmod 700 "$XDG_RUNTIME_DIR"
-
-cd ~
-
-# Wi-Fi setup asked for (left button held) or no Wi-Fi saved: the setup
-# screen instead of the Mac. It exits when setup is over, and getty starts
-# this launcher again.
-if [ -x /usr/local/bin/mac-setup ] && /usr/local/bin/mac-setup needed; then
-  exec /usr/local/bin/mac-setup screen
-fi
-
-/usr/local/bin/mac-preflight sheepshaver; pre=$?
-if [ $pre -eq 2 ]; then
-  exec /usr/local/bin/mac-setup screen   # only the ROM is missing
-fi
-if [ $pre -ne 0 ]; then
-  printf '\033[?25h' 2>/dev/null; setterm --cursor on 2>/dev/null || true
-  exec bash
-fi
-
-aplay -q /usr/local/bin/chime.wav 2>/dev/null &
-
-rm -f /tmp/sheepshaver.exit
-start=$(date +%s)
-# labwc reads ~/.config/labwc/rc.xml and rotates the output from the DRM
-# panel-orientation at init (rotated first frame, no flash). -S runs the
-# session command and terminates labwc when it (the emulator) exits.
-# XCURSOR_* is set only for labwc (not exported) so the invisible cursor never
-# leaks into the fallback shell or a desktop started from it.
-XCURSOR_THEME=transparent XCURSOR_PATH="$HOME/.local/share/icons:/usr/share/icons" \
-  labwc -S "/usr/local/bin/mac-session sheepshaver SheepShaver /tmp/sheepshaver.exit"
-rc=$(cat /tmp/sheepshaver.exit 2>/dev/null || echo 99)
-rm -f /tmp/sheepshaver.exit
-
-# A ROM just added on the setup page that quits within a minute didn't work:
-# move it out of the way, so the setup screen asks for another.
-if [ -e /run/mac-setup/rom-trial ] && [ $(( $(date +%s) - start )) -lt 60 ]; then
-  rom=$(sed -n 's/^rom //p' ~/.sheepshaver_prefs | head -1)
-  [ -n "$rom" ] && mv -f "$rom" "$HOME/.ROM.rejected"
-  exit 0
-fi
-
-if [ "$rc" = "0" ] || [ "$rc" = "143" ]; then
-  clear 2>/dev/null
-  setterm --cursor on 2>/dev/null || true
-  exec bash
-fi
-
-[ -f /usr/local/bin/crash.wav ] && aplay -q /usr/local/bin/crash.wav 2>/dev/null
-LAUNCHER
-    sudo chmod 755 /usr/local/bin/sheepshaver.sh
-    [[ -f "$HOME/$CHIME_FILE" ]] && sudo install -m644 "$HOME/$CHIME_FILE" /usr/local/bin/chime.wav
-    [[ -f "$HOME/crash.wav" ]] && sudo install -m644 "$HOME/crash.wav" /usr/local/bin/crash.wav
-    write_macintosh_cmd
-    write_preflight
-    touch "$HOME/.hushlogin"
-  }
-  run "[sheepshaver] Installing launcher + sounds" install_launcher
-
-  write_prefs() {
-    [[ -f "$HOME/.sheepshaver_prefs" ]] && return 0   # update: keep existing prefs
-    local ramsize=67108864     # 64 MB
-    local extra=""
-    if [[ $PERF -eq 1 ]]; then
-      ramsize=134217728        # 128 MB
-      extra=$'\nsound_buffer 4096'
-    fi
-    cat > "$HOME/.sheepshaver_prefs" <<EOF
-disk $DISK_IMAGE
-rom $ROM_FILE
-screen dga/640/480/$COLOR_DEPTH
-ramsize $ramsize
-modelid 5
-cpu 4
-fpu true
-nogui true
-nosound false
-ether slirp
-seriala $MINI_LINK_PREF
-ignoreillegal false$extra
-EOF
-  }
-  run "[sheepshaver] Writing prefs ($COLOR_LABEL / ${COLOR_DEPTH}bpp)" write_prefs
-
-  config_autologin() {
-    sudo mkdir -p /etc/systemd/system/getty@tty1.service.d
-    sudo tee /etc/systemd/system/getty@tty1.service.d/autologin.conf >/dev/null <<EOF
-[Service]
-ExecStart=
-ExecStart=-/sbin/agetty --autologin $USER --skip-login --noclear --noissue --nohostname %I \$TERM
-EOF
-    sudo systemctl daemon-reload
-  }
-  run "[sheepshaver] Configuring tty1 autologin for $USER" config_autologin
-
-  patch_profile() {
-    # Drop any BasiliskII autostart so SheepShaver wins on tty1.
-    sed -i '/# >>> basilisk-autostart >>>/,/# <<< basilisk-autostart <<</d' "$HOME/.profile" 2>/dev/null || true
-    local marker="# >>> sheepshaver-autostart >>>"
-    grep -qF "$marker" "$HOME/.profile" 2>/dev/null && return 0
-    cat >> "$HOME/.profile" <<EOF
-
-$marker
-# Auto-start SheepShaver on tty1 (after autologin)
-if [ "\$(tty)" = "/dev/tty1" ] && [ -z "\$WAYLAND_DISPLAY" ] && [ -z "\$DISPLAY" ]; then
-    exec /usr/local/bin/sheepshaver.sh
-fi
-# <<< sheepshaver-autostart <<<
-EOF
-  }
-  run "[sheepshaver] Appending autostart to ~/.profile" patch_profile
-fi
-
-# =========================================================================
 # BasiliskII — emulator + kiosk autostart (Mac OS 7.x, 68k ROM)
 # =========================================================================
 if [[ $INSTALL_BASILISK -eq 1 ]]; then
@@ -2309,10 +2075,10 @@ fi
 # lines of the emulator's prefs (maclock-build/mac_disks.py) and the Mac's
 # screen, read from the emulator's window while a page is open
 # (maclock-build/mac_screen.py). See maclock-build/mac_setup.py.
-if [[ $INSTALL_SHEEPSHAVER -eq 1 || $INSTALL_BASILISK -eq 1 ]]; then
+if [[ $FROZEN_SHEEPSHAVER -eq 1 || $INSTALL_BASILISK -eq 1 ]]; then
   install_mac_setup() {
     local f emulator=basilisk prefs="$HOME/.basilisk_ii_prefs"
-    if [[ $INSTALL_SHEEPSHAVER -eq 1 ]]; then
+    if [[ $FROZEN_SHEEPSHAVER -eq 1 ]]; then
       emulator=sheepshaver; prefs="$HOME/.sheepshaver_prefs"
     fi
     sudo install -d /usr/local/lib/mac-setup || return $?
@@ -2367,7 +2133,7 @@ fi
 # dimming's settings, the installed chime) go through mini-link-apply, which
 # checks everything it's given; a sudoers rule lets $USER run that one program
 # as root and nothing else. See maclock-build/mini_link.py.
-if [[ $INSTALL_SHEEPSHAVER -eq 1 || $INSTALL_BASILISK -eq 1 ]]; then
+if [[ $FROZEN_SHEEPSHAVER -eq 1 || $INSTALL_BASILISK -eq 1 ]]; then
   install_mini_link() {
     local f
     for f in night_schedule.py mini_link.py mini_link_apply.py; do
@@ -2393,7 +2159,6 @@ fi
 record_install() {
   local emulator=$INSTALLED_EMULATOR maclock=${INSTALLED_MACLOCK:-0}
   [[ $INSTALL_BASILISK -eq 1 ]] && emulator=basilisk
-  [[ $INSTALL_SHEEPSHAVER -eq 1 ]] && emulator=sheepshaver
   [[ $INSTALL_MACLOCK -eq 1 ]] && maclock=1
   printf 'VERSION=%s\nMACLOCK=%s\nEMULATOR=%s\nPERF=%s\nBLUETOOTH=%s\nAUDIO_GATE=%s\n' \
     "$VERSION" "$maclock" "$emulator" "${PERF:-0}" "$BLUETOOTH" "$AUDIO_GATE" \
