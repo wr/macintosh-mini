@@ -221,6 +221,7 @@ def changed_runs(old, new, row, height):
     if old == new:
         return []
     runs, start = [], None
+    old, new = memoryview(old), memoryview(new)     # rows compared where they are, not copied out
     for y in range(height):
         if old[y * row:(y + 1) * row] != new[y * row:(y + 1) * row]:
             if start is None:
@@ -233,12 +234,18 @@ def changed_runs(old, new, row, height):
     return runs
 
 
+def frame_parts(width, height, row, runs, data):
+    """What the reader writes for one read, in pieces to write one after
+    another: the rows in `runs` out of `data`, which aren't copied."""
+    head = struct.pack('<4H', width, height, row, len(runs))
+    head += b''.join(struct.pack('<2H', y, n) for y, n in runs)
+    view = memoryview(data)
+    rows = [view[y * row:(y + n) * row] for y, n in runs]
+    return [b'F' + struct.pack('<I', len(head) + sum(len(r) for r in rows)) + head] + rows
+
+
 def frame_message(width, height, row, runs, data):
-    """What the reader writes for one read: the rows in `runs` out of `data`."""
-    body = struct.pack('<4H', width, height, row, len(runs))
-    body += b''.join(struct.pack('<2H', y, n) for y, n in runs)
-    body += b''.join(data[y * row:(y + n) * row] for y, n in runs)
-    return b'F' + struct.pack('<I', len(body)) + body
+    return b''.join(frame_parts(width, height, row, runs, data))
 
 
 def reader_main(display=None, fd_in=0, fd_out=1, clock=time.monotonic):
@@ -247,8 +254,15 @@ def reader_main(display=None, fd_in=0, fd_out=1, clock=time.monotonic):
     rate, prev, buf, due, looked = WATCHING_FPS, None, b'', 0.0, -10.0
 
     def write(data):
+        data = memoryview(data)
         while data:
             data = data[os.write(fd_out, data):]
+
+    try:    # room for most of a screen, so a read goes out in a few writes
+        import fcntl
+        fcntl.fcntl(fd_out, fcntl.F_SETPIPE_SZ, 1 << 20)
+    except (ImportError, AttributeError, OSError):
+        pass
 
     while True:
         now = clock()
@@ -292,7 +306,8 @@ def reader_main(display=None, fd_in=0, fd_out=1, clock=time.monotonic):
         runs = changed_runs(prev, data, row, height)
         if runs:
             try:
-                write(frame_message(width, height, row, runs, data))
+                for part in frame_parts(width, height, row, runs, data):
+                    write(part)
             except OSError:
                 return
         prev = data
@@ -408,12 +423,13 @@ class Screen:
 
     def _read(self, reader):
         def exactly(n):
-            data = b''
-            while len(data) < n:
-                more = reader.stdout.read(n - len(data))
-                if not more:
+            data = bytearray(n)
+            view, at = memoryview(data), 0
+            while at < n:
+                got = reader.stdout.readinto(view[at:])
+                if not got:
                     raise EOFError
-                data += more
+                at += got
             return data
         try:
             while True:
@@ -465,10 +481,17 @@ class Screen:
                     runs[-1][1] += 1
                 else:
                     runs.append([y, 1])
-            body = struct.pack('<BB4H', 32, 0, self.width, self.height, row, len(runs))
-            body += b''.join(struct.pack('<2H', y, n) for y, n in runs)
-            body += b''.join(bytes(self.frame[y * row:(y + n) * row]) for y, n in runs)
-        return b'\x01' + zlib.compress(body, 1)
+            # Packed as it's gathered, so the rows are never copied; the fastest
+            # setting, which the Pi can keep up with
+            packer = zlib.compressobj(1)
+            head = struct.pack('<BB4H', 32, 0, self.width, self.height, row, len(runs))
+            head += b''.join(struct.pack('<2H', y, n) for y, n in runs)
+            out = [b'\x01', packer.compress(head)]
+            view = memoryview(self.frame)
+            for y, n in runs:
+                out.append(packer.compress(view[y * row:(y + n) * row]))
+            out.append(packer.flush())
+        return b''.join(out)
 
     def say(self, page, text):
         with page.wake:

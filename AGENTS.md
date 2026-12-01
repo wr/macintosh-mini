@@ -57,11 +57,13 @@ the tiny Mac boots System 7 or Mac OS 8. This repo holds the installer (`setup.s
 
 ## Web pages
 `mac-setup.service` serves the Wi-Fi and ROM setup pages and, once the Mac runs, the Settings page
-with its Disks window (port 80, `maclock-build/mac_setup_web.py`). `web_style.css`,
-`web_settings.js`, `web_disks.js` and `web_disks.css` come from the Macintosh Mini ESP32 repo
-(`main/`; the last is part of its `web_screen.css`); change the look there first and copy it over,
-so the two builds' pages stay alike. The Mac's disks are the `disk` lines in the emulator's prefs
-(`mac_disks.py`). The ESP32's view of the Mac's screen isn't on the Pi yet.
+with the Mac's screen and the Disks window (port 80, `maclock-build/mac_setup_web.py`). The
+`web_*.css` and `web_*.js` files come from the Macintosh Mini ESP32 repo (`main/`; `web_disks.css`
+and `web_screen.css` are its `web_screen.css` in two parts). Change the look there first and copy
+it over, so the two builds' pages stay alike; each file's first lines say what the Pi's copy adds.
+The Mac's disks are the `disk` lines in the emulator's prefs (`mac_disks.py`). The screen is read
+from the emulator's window and the mouse and keys go to it through XTEST (`mac_screen.py`), by a
+reader that runs as the Mac's owner only while a page is open: root can't open the display.
 
 ## Board revisions
 - `main` has rev 2026.11 (on-board amp with its own quiet 3.0 V supply, HUANO dial laid flat,
