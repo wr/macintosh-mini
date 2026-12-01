@@ -11,6 +11,9 @@
 # password and, once the Mac is on that network, a ROM. The Mac's own screen
 # shows what to do next (mac_setup_screen.py), drawn from status.json.
 #
+# Once the Mac is running, the same web server shows its Settings page
+# (mac_settings.py) to anyone on the owner's network.
+#
 #   mac-setup serve     the service (root, mac-setup.service)
 #   mac-setup needed    exit 0 if the launcher should show the setup screen
 #                       (answered by the /usr/local/bin/mac-setup wrapper in
@@ -50,8 +53,13 @@ NM_POLL_S = 5          # how often to ask NetworkManager while waiting
 JOIN_DELAY_S = 3       # let the phone get the "Connecting…" page first
 WIRED_GRACE_S = 30     # with a USB Ethernet adapter, wait this long for a wired address
 SCAN_TRIES = 3         # Wi-Fi may not be ready at boot: scan again if nothing turns up
-# The phases with a page to serve. Outside them nothing listens on port 80.
+# The setup phases with a page to serve. Once setup is over ('off') there's
+# the Settings page, on a Mini that has settings to show.
 SERVE_PHASES = ('hotspot', 'connecting', 'rom', 'starting')
+APPLY = '/usr/local/sbin/mini-link-apply'
+MINI_LINK = '/usr/local/bin/mini-link'
+HOSTS = '/etc/hosts'
+CLOUD_DIR = '/etc/cloud'
 
 
 @dataclass
@@ -155,6 +163,32 @@ def parse_saved(out):
     return names
 
 
+def hosts_with_name(text, name):
+    """/etc/hosts with every 127.0.1.1 line collapsed into one carrying the
+    new name, as setup.sh's set_host does. Matching on the old name instead
+    would add a second line whenever the file and the running hostname
+    disagree, which is what cloud-init leaves behind."""
+    out, seen = [], False
+    for line in text.splitlines():
+        if re.match(r'127\.0\.1\.1[ \t]', line):
+            if not seen:
+                out.append(f'127.0.1.1\t{name}')
+                seen = True
+            continue
+        out.append(line)
+    if not seen:
+        out.append(f'127.0.1.1\t{name}')
+    return '\n'.join(out) + '\n'
+
+
+def _replace_text(path, text, mode=0o644):
+    """Writes the file whole, or not at all."""
+    tmp = Path(f'{path}.{os.getpid()}.new')
+    tmp.write_text(text)
+    os.chmod(tmp, mode)
+    tmp.replace(path)
+
+
 def _run(cmd, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, **kw)
 
@@ -254,6 +288,69 @@ class System:
         # Night dimming works out sunset from the time zone.
         _run(['systemctl', 'try-restart', 'brightness-control.service'])
 
+    def set_hostname(self, name, hosts=HOSTS, cloud_dir=CLOUD_DIR):
+        """Renames the Mini, as setup.sh's set_host does. True once the new
+        name is the hostname; what follows only keeps it that way."""
+        if _run(['hostnamectl', 'set-hostname', name]).returncode:
+            return False
+        try:
+            # Never leave /etc/hosts short: losing it breaks localhost and sudo
+            text = hosts_with_name(Path(hosts).read_text(), name)
+            if 'localhost' in text:
+                _replace_text(hosts, text)
+            # cloud-init, where the image has it, puts the old name back at
+            # every boot and re-adds it to /etc/hosts
+            cfg = Path(cloud_dir) / 'cloud.cfg'
+            if cfg.is_file():
+                (Path(cloud_dir) / 'cloud.cfg.d').mkdir(exist_ok=True)
+                _replace_text(Path(cloud_dir) / 'cloud.cfg.d' / '99-preserve-hostname.cfg',
+                              '# Hostname is set locally; do not let cloud-init reset it each boot.\n'
+                              'preserve_hostname: true\n')
+                old = cfg.read_text()
+                new = re.sub(r'(?m)^([ \t]*)-[ \t]+update_etc_hosts[ \t]*$',
+                             r'\1# - update_etc_hosts   # disabled by macintosh-mini: '
+                             r'/etc/hosts is managed locally', old)
+                if new != old:
+                    orig = Path(str(cfg) + '.orig')
+                    if not orig.exists():
+                        orig.write_text(old)
+                    _replace_text(cfg, new)
+        except OSError as e:
+            print(f'mac-setup: renamed, but: {e!r}', file=sys.stderr, flush=True)
+        # avahi answers for <name>.local, and keeps the name it started with
+        _run(['systemctl', 'try-restart', 'avahi-daemon.service'])
+        return True
+
+    def apply(self, *args):
+        """mini-link-apply, which saves the time zone and night dimming and
+        checks what it's given. True when it worked."""
+        try:
+            return _run([APPLY, *[str(a) for a in args]], timeout=20).returncode == 0
+        except (subprocess.SubprocessError, OSError):
+            return False
+
+    def mini_link(self, config, *args, wait=None):
+        """Runs mini-link as the Mac's owner, whose home folder the chime is
+        kept in. With `wait` (seconds), True when it worked; without, it's
+        left to run by itself."""
+        try:
+            pw = pwd.getpwnam(config.user)
+            p = subprocess.Popen(
+                [MINI_LINK, *[str(a) for a in args]], stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+                user=pw.pw_uid, group=pw.pw_gid, extra_groups=os.getgrouplist(config.user, pw.pw_gid),
+                cwd=config.home, env={'HOME': config.home, 'USER': config.user, 'LOGNAME': config.user,
+                                      'PATH': '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'})
+        except (KeyError, OSError, subprocess.SubprocessError) as e:
+            print(f'mac-setup: mini-link: {_describe(e)}', file=sys.stderr, flush=True)
+            return False
+        if wait is None:
+            return True
+        try:
+            return p.wait(wait) == 0
+        except subprocess.TimeoutExpired:
+            return False
+
     def set_country(self, cc):
         _run(['iw', 'reg', 'set', cc])
         if os.path.exists('/usr/bin/raspi-config'):
@@ -333,6 +430,7 @@ class Controller:
         self._zone_tab = zone_tab
         self.chown = chown or self._chown_to_user
         self.lock = threading.RLock()
+        self.settings = None   # mac_settings.Settings, on a Mini (serve() sets it)
 
         self.phase = None      # set by the first tick()
         self.reason = None     # first-run | button
@@ -400,6 +498,14 @@ class Controller:
                 'url': f'http://{self.hostname}.local/',
                 'ip': self.ip,
             }
+
+    def serving(self):
+        """Whether there's a page to show now: a setup page, or Settings once
+        the Mac is set up."""
+        phase = self.state()['phase']
+        if phase in SERVE_PHASES:
+            return True
+        return phase == 'off' and self.settings is not None and self.settings.available()
 
     def screen_for(self, s):
         phase = s['phase']
@@ -631,8 +737,8 @@ class Controller:
 
 
 class WebServer:
-    """The setup pages' web server, listening only while setup has a page to
-    show (SERVE_PHASES). sync() starts or stops it to match; it runs after
+    """The web server, listening only while there's a page to show
+    (Controller.serving). sync() starts or stops it to match; it runs after
     every tick."""
 
     def __init__(self, controller, factory, port=80):
@@ -642,7 +748,7 @@ class WebServer:
         self.server = None
 
     def sync(self):
-        wanted = self.controller.state()['phase'] in SERVE_PHASES
+        wanted = self.controller.serving()
         if wanted and self.server is None:
             try:
                 self.server = self.factory(self.controller, self.port)
@@ -658,10 +764,12 @@ class WebServer:
 
 # --- command line ------------------------------------------------------------
 def serve():
+    import mac_settings
     import mac_setup_web
     RUN_DIR.mkdir(parents=True, exist_ok=True)
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     controller = Controller(load_config(), NM(), System())
+    controller.settings = mac_settings.Settings(controller.config, controller.system)
     web = WebServer(controller, mac_setup_web.make_server)
     print(f'mac-setup running, hotspot name "{controller.ssid}"', flush=True)
     while True:

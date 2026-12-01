@@ -55,6 +55,12 @@ the tiny Mac boots System 7 or Mac OS 8. This repo holds the installer (`setup.s
 | `docs/setup-guide/` | The printed setup guide for finished Macs. |
 | `REUSE.toml` | Which licence covers each file. |
 
+## Web pages
+`mac-setup.service` serves the Wi-Fi and ROM setup pages and, once the Mac runs, the Settings page
+(port 80, `maclock-build/mac_setup_web.py`). `web_style.css` and `web_settings.js` come from the
+Macintosh Mini ESP32 repo (`main/`); change the look there first and copy it over, so the two
+builds' pages stay alike. The ESP32's Disks window and the Mac's screen aren't on the Pi yet.
+
 ## Board revisions
 - `main` has rev 2026.11 (on-board amp with its own quiet 3.0 V supply, HUANO dial laid flat,
   PicoBlade plugs) and the GPIO interposer. The shop sells 2026.11 and the PCBWay shared project
@@ -145,7 +151,7 @@ Anything an owner sees or hears on a Mini gets tried on a real Pi before it's ca
 ## Layout
 ```
 setup.sh            the installer (curl | bash from main)
-maclock-build/      Pi helpers it installs (buttons, brightness, Wi-Fi setup, the link to Mac OS) and their tests
+maclock-build/      Pi helpers it installs (buttons, brightness, Wi-Fi setup and the Settings web page, the link to Mac OS) and their tests
 emulators/          emulator notes and the startup chimes
 disk-image/         recipe for the Mac OS 8.1 disk on the Internet Archive
 maclock-pcb/        breakout board (KiCad 10)

@@ -481,6 +481,20 @@ class Chimes(unittest.TestCase):
     def no_network(self, name, cache):
         raise OSError("offline")
 
+    def test_set_now_names_the_chime_and_installs_it(self):
+        self.assertTrue(ml.set_chime_now(3, self.home, self.cache, self.fetch, self.apply))
+        self.assertEqual(Path(self.home, ".macintosh_chime").read_text(), "Macintosh LC\n")
+        self.assertEqual(self.fetched, ["StartupMacLC", "CrashMacLC"])
+        self.assertTrue(ml.set_chime_now(0, self.home, self.cache, self.fetch, self.apply))
+        self.assertEqual(Path(self.home, ".macintosh_chime").read_text(), "None\n")
+        self.assertFalse(os.path.exists(os.path.join(self.home, "chime.wav")))
+
+    def test_set_now_puts_the_old_name_back_when_it_cant_download(self):
+        Path(self.home, ".macintosh_chime").write_text("Macintosh II\n")
+        self.assertFalse(ml.set_chime_now(4, self.home, self.cache, self.no_network, self.apply))
+        self.assertEqual(Path(self.home, ".macintosh_chime").read_text(), "Macintosh II\n")
+        self.assertFalse(ml.set_chime_now(99, self.home, self.cache, self.fetch, self.apply))
+
     def test_install_puts_the_chime_and_its_crash_sound_in_place(self):
         ok = ml.install_chime(3, "Macintosh II", self.home, self.cache, self.fetch, self.apply)
         self.assertTrue(ok)

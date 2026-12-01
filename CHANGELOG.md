@@ -3,6 +3,10 @@
 Notable changes to the macintosh-mini installer (`setup.sh`). Re-running on an
 existing Pi shows the entries added since the installed version.
 
+## [1.13.0] - 2026-11-30
+- Your Mac has a Settings page: on your home Wi-Fi, open its name followed by `.local` (or its address) in a browser to change its name, startup chime, time zone and night dimming.
+- The Wi-Fi and ROM setup pages have a new look.
+
 ## [1.12.0] - 2026-11-27
 - Night dimming has changed: the screen dims to a brightness you choose (or turns off) between two times you choose, or from sunset to sunrise, and turning the dial brings it back until the next night. If you had it on, it now dims to half from sunset to sunrise and no longer turns off at night. To change that, pick Edit settings, then Night dimming.
 

@@ -9,6 +9,7 @@ NetworkManager and the system are faked; nothing here touches the network.
 
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -616,6 +617,23 @@ class WebServerLifetime(Base):
         self.assertFalse(self.running(web))
         self.assertEqual(len(self.made), 1)
 
+    def test_server_stays_for_settings_once_the_mac_is_set_up(self):
+        self.make(saved=['Home'], rom=True)
+
+        class Settings:
+            there = False
+
+            def available(self):
+                return self.there
+        self.c.settings = Settings()
+        web = self.make_web()
+        self.c.tick()
+        web.sync()
+        self.assertFalse(self.running(web))     # mini-link isn't installed yet
+        self.c.settings.there = True
+        web.sync()
+        self.assertTrue(self.running(web))
+
     def test_bind_failure_retried(self):
         self.make(saved=())
         calls = []
@@ -631,6 +649,63 @@ class WebServerLifetime(Base):
         self.assertIsNone(web.server)
         web.sync()
         self.assertIsNotNone(web.server)
+
+
+class Rename(unittest.TestCase):
+    """System.set_hostname: what setup.sh's set_host does."""
+
+    def test_hosts_keeps_one_line_for_the_name(self):
+        text = '127.0.0.1\tlocalhost\n127.0.1.1\told\n::1\tlocalhost\n127.0.1.1 old.lan old\n'
+        self.assertEqual(ms.hosts_with_name(text, 'kitchen'),
+                         '127.0.0.1\tlocalhost\n127.0.1.1\tkitchen\n::1\tlocalhost\n')
+
+    def test_hosts_gains_the_line_when_it_had_none(self):
+        self.assertEqual(ms.hosts_with_name('127.0.0.1\tlocalhost\n', 'kitchen'),
+                         '127.0.0.1\tlocalhost\n127.0.1.1\tkitchen\n')
+
+    def rename(self, ok=True, cloud=True):
+        tmp = Path(tempfile.mkdtemp())
+        hosts = tmp / 'hosts'
+        hosts.write_text('127.0.0.1\tlocalhost\n127.0.1.1\told\n')
+        cloud_dir = tmp / 'cloud'
+        if cloud:
+            cloud_dir.mkdir()
+            (cloud_dir / 'cloud.cfg').write_text('cloud_init_modules:\n  - set_hostname\n  - update_etc_hosts\n')
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0 if ok else 1, '', '')
+        real = ms._run
+        ms._run = run
+        try:
+            done = ms.System().set_hostname('kitchen', hosts=str(hosts), cloud_dir=str(cloud_dir))
+        finally:
+            ms._run = real
+        return done, calls, hosts, cloud_dir
+
+    def test_rename(self):
+        done, calls, hosts, cloud = self.rename()
+        self.assertTrue(done)
+        self.assertEqual(calls, [['hostnamectl', 'set-hostname', 'kitchen'],
+                                 ['systemctl', 'try-restart', 'avahi-daemon.service']])
+        self.assertEqual(hosts.read_text(), '127.0.0.1\tlocalhost\n127.0.1.1\tkitchen\n')
+        self.assertIn('preserve_hostname: true',
+                      (cloud / 'cloud.cfg.d' / '99-preserve-hostname.cfg').read_text())
+        self.assertIn('  # - update_etc_hosts', (cloud / 'cloud.cfg').read_text())
+        self.assertIn('  - update_etc_hosts\n', (cloud / 'cloud.cfg.orig').read_text())
+
+    def test_no_cloud_init(self):
+        done, _, hosts, cloud = self.rename(cloud=False)
+        self.assertTrue(done)
+        self.assertFalse(cloud.exists())
+        self.assertIn('kitchen', hosts.read_text())
+
+    def test_a_refused_name_changes_nothing(self):
+        done, calls, hosts, _ = self.rename(ok=False)
+        self.assertFalse(done)
+        self.assertEqual(len(calls), 1)
+        self.assertIn('old', hosts.read_text())
 
 
 class NMJoin(unittest.TestCase):
