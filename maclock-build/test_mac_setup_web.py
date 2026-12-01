@@ -932,15 +932,22 @@ class MacScreen(Server):
         data = b''
         while b'using' not in data:
             data += s.recv(4096)
-        before = list(self.readers[0].stdin.lines)
+        lines = self.readers[0].stdin.lines
+        say(b'b 1')         # while signed in, the button reaches the Mac
+        for _ in range(200):
+            if 'b 1' in lines:
+                break
+            time.sleep(0.02)
+        self.assertEqual(lines.count('b 1'), 1)
+        say(b'b 0')
         auth.set('performa')
-        say(b'm 3 4')       # at once, before the page has been told
+        say(b'b 1')         # at once, before the page has been told
         try:
             while s.recv(4096):
                 pass
         except OSError:
             pass
-        self.assertEqual([line for line in self.readers[0].stdin.lines[len(before):] if line.startswith('m ')], [])
+        self.assertEqual(lines.count('b 1'), 1)
         s.close()
 
 if __name__ == '__main__':
