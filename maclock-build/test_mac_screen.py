@@ -592,6 +592,49 @@ class PaletteColours(FromMemory):
         self.assertTrue(r.memory_still_right())
         self.assertEqual(r.strikes, 0)
 
+    def test_a_colour_changed_anywhere_on_the_screen_is_noticed(self):
+        # A program sets a colour of its own, where the rows that are checked don't show it
+        proc, d, r, at = self.reading_at(8)
+        r.everything()
+        r.palette_news = False
+        self.assertIsNone(r.palette_check())
+        self.colours[self.nums[0]] = (9, 99, 199)
+        self.assertEqual(r.palette_check(), 'unsure')            # once isn't enough: the window may be behind
+        self.assertFalse(r.palette_news)
+        self.assertEqual(r.palette_check(), 'changed')
+        n = self.nums[0]
+        self.assertEqual(tuple(r.memory.palette[n * 3:n * 3 + 3]), (9, 99, 199))
+        self.assertTrue(r.palette_news)
+        self.assertEqual(r.everything(), [(0, self.MH)])         # all of it again, in the new colours
+        self.assertIsNone(r.palette_check())
+
+    def test_a_window_a_moment_behind_changes_no_colour(self):
+        proc, d, r, at = self.reading_at(4)
+        r.everything()
+        r.palette_news = False
+        was = bytes(r.memory.palette)
+        real = self.colours[self.nums[0]]
+        self.colours[self.nums[0]] = (9, 99, 199)                # for one look only
+        self.assertEqual(r.palette_check(), 'unsure')
+        self.colours[self.nums[0]] = real
+        self.assertIsNone(r.palette_check())
+        self.assertEqual((bytes(r.memory.palette), r.palette_news), (was, False))
+
+    def test_what_moves_while_its_read_says_nothing_about_colours(self):
+        proc, d, r, at = self.reading_at(8)
+        r.everything()
+        row = self.MW * 4
+        other = bytes(255 - c for c in self.window(self.nums, self.colours))
+        shots = [other, self.window(self.nums, self.colours)]
+        d.grab = lambda: (row, shots.append(shots.pop(0)) or shots[-1])
+        self.assertIsNone(r.palette_check())
+        self.assertIsNone(r.palette_check())
+
+    def test_black_and_white_has_no_colours_to_change(self):
+        proc, d, r, at = self.reading_at(1)
+        self.colours = [(1, 2, 3), (4, 5, 6)]
+        self.assertIsNone(r.palette_check())
+
     def test_the_wrong_block_is_given_up(self):
         proc, d, r, at = self.reading_at(8)
         with open(f'{proc}/42/mem', 'r+b') as f:                 # the screen has moved; this is something else
