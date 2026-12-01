@@ -23,7 +23,8 @@
 #       chime.wav there, the installed chime is removed (no startup chime).
 #   mini-link-apply web-password off
 #       turns the web page's password off (web_auth.py), for an owner who
-#       forgot it. Nothing here sets one: that's only done on the page.
+#       forgot it. Nothing here sets one: that's done on the page, or in
+#       the installer.
 #
 # Exit 0 when done, 2 for anything it won't do.
 # ####################################

@@ -508,6 +508,32 @@ class WebPassword(Server):
             r, _ = self.post_form('/signin', {'password': 'quadra 700'}, host=host, headers=headers)
             self.assertEqual((r.status, r.getheader('Set-Cookie')), (303, self.auth.cookie(True)), (host, headers))
 
+    def test_sign_in_goes_by_the_minis_name_as_it_is_now(self):
+        # Renamed outside the page: the service still remembers the old name
+        self.start_password()
+        self.settings._hostname = 'kitchen-mac'
+        r, _ = self.post_form('/signin', {'password': 'quadra 700'}, host='kitchen-mac.local',
+                              headers={'Origin': 'http://kitchen-mac.local'})
+        self.assertEqual(r.status, 303)
+        r, _ = self.post_form('/signin', {'password': 'quadra 700'}, host='macintosh-mini-4e2a.local')
+        self.assertEqual(r.status, 403)
+        # While setting up there are no settings to ask: the name setup shows
+        self.ctl.s['phase'] = 'rom'
+        r, _ = self.post_form('/signin', {'password': 'quadra 700'}, host='macintosh-mini-4e2a.local')
+        self.assertEqual(r.status, 303)
+
+    def test_opened_by_an_ipv6_address(self):
+        self.start_password()
+        for host in ('[fd00::1234]', '[fd00::1234]:80'):
+            r, _ = self.post_form('/signin', {'password': 'quadra 700'}, host=host,
+                                  headers={'Origin': 'http://[fd00::1234]'})
+            self.assertEqual(r.status, 303, host)
+            r, _ = self.save(self.form(dim_level='35'), host=host, headers=self.signed_in())
+            self.assertEqual(r.status, 200, host)
+        r, _ = self.post_form('/signin', {'password': 'quadra 700'}, host='[fd00::1234]',
+                              headers={'Origin': 'http://evil.example'})
+        self.assertEqual(r.status, 403)
+
     def test_a_big_upload_gets_its_answer_not_a_broken_connection(self):
         self.start_password()
         r, text = self.request('POST', '/disks/upload', b'x' * (3 * 1024 * 1024), host=self.H)

@@ -456,7 +456,13 @@ class Handler(BaseHTTPRequestHandler):
         return self.rfile.read(length)
 
     def _host(self):
-        return (self.headers.get('Host') or '').split(':')[0]
+        """The name or address the page was opened at, without the port (an
+        IPv6 address without its brackets)."""
+        host = (self.headers.get('Host') or '').strip()
+        try:
+            return urllib.parse.urlsplit('//' + host).hostname or ''
+        except ValueError:
+            return host.split(':')[0]
 
     def _settings(self, s):
         """The Mini's settings, once setup is over and there are some to show."""
@@ -759,7 +765,9 @@ class Handler(BaseHTTPRequestHandler):
             if path in ('/signin', '/signout'):
                 # Only from the Mini's own page: another site's page could
                 # otherwise use up the wrong tries and keep the owner out
-                if not self._from_mini(s.get('hostname')):
+                # (by its name as it is now, where there are settings to say)
+                now = self._settings(s)
+                if not self._from_mini(now.hostname() if now else s.get('hostname')):
                     self._discard_body()
                     return self._send(403, page('Not here', "<p>Open the Mini's own page to sign in.</p>"))
                 return self._signin() if path == '/signin' else self._signout()

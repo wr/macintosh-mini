@@ -503,8 +503,8 @@ class Mini:
         return struct.pack(">H", 1 if os.path.exists(self.web_password) else 0)
 
     def web_password_off(self, p0):
-        """'Mw': the way back in when the password is forgotten. One is only
-        ever set on the page itself."""
+        """'Mw': the way back in when the password is forgotten. Mac OS can't
+        set one: that's done on the page, or in the installer."""
         if p0 != 0:
             return PARAM_ERR
         return 0 if self.apply("web-password", "off") else IO_ERR

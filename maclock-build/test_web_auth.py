@@ -137,6 +137,30 @@ class Password(unittest.TestCase):
         finally:
             os.fsync, os.replace = real_fsync, real_replace
 
+    def test_a_folder_that_wont_sync_doesnt_make_it_a_failure(self):
+        # The change is made by then: saying it wasn't would sign the owner out
+        # under a password they were told wasn't set
+        real = os.fsync
+        calls = []
+
+        def second_fails(fd):
+            calls.append(fd)
+            if len(calls) % 2 == 0:
+                raise OSError('input/output error')
+            return real(fd)
+        os.fsync = second_fails
+        try:
+            self.assertTrue(self.a.set('quadra 700'))
+        finally:
+            os.fsync = real
+        self.assertEqual(self.a.try_password('quadra 700'), web_auth.OK)
+        os.fsync = lambda fd: (_ for _ in ()).throw(OSError('input/output error'))
+        try:
+            self.assertTrue(self.a.set(None))
+        finally:
+            os.fsync = real
+        self.assertFalse(self.a.on())
+
     def test_a_write_that_fails_leaves_nothing_behind(self):
         self.a.set('quadra 700')
         real = os.replace

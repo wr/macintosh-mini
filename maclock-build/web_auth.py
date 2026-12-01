@@ -6,7 +6,8 @@
 # web_auth.py
 #
 # The web pages' password, as on the Macintosh Mini ESP32 (its web_auth.c).
-# Off unless the owner sets one on the Settings page. With one set, a browser
+# Off unless the owner sets one, on the Settings page or when the installer
+# offers (mac-setup web-password). With one set, a browser
 # signs in once and keeps a cookie; every page and request but signing in asks
 # for it. Holding the left button for 10 seconds, or Maclock Setup in Mac OS,
 # turns it off.
@@ -135,10 +136,16 @@ class WebAuth:
             return True
 
     def _sync_folder(self):
-        """The file's coming or going, on the card too."""
-        fd = os.open(os.path.dirname(self.path) or '.', os.O_RDONLY)
+        """The file's coming or going, on the card too. If that can't be done
+        the change is still made, and that's what the owner is told."""
+        try:
+            fd = os.open(os.path.dirname(self.path) or '.', os.O_RDONLY)
+        except OSError:
+            return
         try:
             os.fsync(fd)
+        except OSError:
+            pass
         finally:
             os.close(fd)
 
