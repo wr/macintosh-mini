@@ -6413,7 +6413,7 @@
 		)
 		(uuid "9f31a594-22c3-4259-9a13-dc79d7cd7142")
 	)
-	(text "U7 reads the dial and both buttons (I2C address 0x20) through its own\n100 kOhm pull-ups and pulls INT low when one changes. VDD comes from the\nswitched battery: its I2C input-high threshold, 0.7 x VDD, stays under\nthe 3.3 V bus. P4-P7 are unused; their pull-ups hold them high."
+	(text "U7 reads the dial and both buttons (I2C address 0x20) through its own\n100 kOhm pull-ups and pulls INT low when one changes. VDD comes from the\nswitched battery: its I2C input-high threshold, 0.7 x VDD, stays under\nthe 3.3 V bus. P4 and P5 read the charging board's two status\nlines from J2 pins 3 and 4 (CHG_S low when full, CHG_C low while\ncharging; both open-drain). P6-P7 are unused; their pull-ups hold them high."
 		(exclude_from_sim no)
 		(at 299.72 142.24 0)
 		(effects
@@ -6617,10 +6617,6 @@
 		(uuid "8f037b4b-f0ce-4500-89e8-44baf58371ca")
 	)
 	(no_connect
-		(at 353.06 120.65)
-		(uuid "91b47510-2e1b-4866-813b-3fab461efa0a")
-	)
-	(no_connect
 		(at 353.06 128.27)
 		(uuid "c6338d20-138e-46a5-b7dd-6d1d04ca694f")
 	)
@@ -6629,20 +6625,8 @@
 		(uuid "ce9b0d44-ab53-4caa-a38e-209e8962fbba")
 	)
 	(no_connect
-		(at 33.02 109.22)
-		(uuid "d3189fd4-dab5-4693-9df8-8a69dd0fbedf")
-	)
-	(no_connect
 		(at 353.06 125.73)
 		(uuid "ebdc9a38-779e-4274-a24a-c012ceab52c7")
-	)
-	(no_connect
-		(at 33.02 106.68)
-		(uuid "f60e9694-a21c-4611-9544-64eeba9023b3")
-	)
-	(no_connect
-		(at 353.06 123.19)
-		(uuid "fb8aeb17-c5ed-4cd6-85a0-9ee48db43a84")
 	)
 	(wire
 		(pts
@@ -8023,6 +8007,46 @@
 			(type default)
 		)
 		(uuid "ff98ce3a-ffc1-4822-b9b6-dae66e587fdc")
+	)
+	(label "CHG_S"
+		(at 33.02 106.68 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "126dc5e7-c1c6-4139-ae93-079bad2e39f1")
+	)
+	(label "CHG_C"
+		(at 33.02 109.22 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "5853a13b-3669-4618-bff7-2eaa5112a3b6")
+	)
+	(label "CHG_S"
+		(at 353.06 120.65 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "98715ac0-ddcd-4345-960a-6802c7ff3b1d")
+	)
+	(label "CHG_C"
+		(at 353.06 123.19 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "a1bf14c7-f1f1-4d95-81e2-ca492c868301")
 	)
 	(label "GND_PWR"
 		(at 158.75 224.79 0)
