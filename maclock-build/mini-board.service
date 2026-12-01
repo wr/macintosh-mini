@@ -4,7 +4,7 @@ Description=Macintosh Mini: which main board is fitted
 # before sysinit.target, so this does as well, but it is not ordered before
 # it: the backlight must not wait. brightness_control.py lights the screen,
 # then waits for this answer before it opens the dial. On the boards before
-# rev 2027.01 this reads three pins and is done.
+# rev 2027.01 this reads two pins and is done.
 DefaultDependencies=no
 After=local-fs.target systemd-udevd.service sys-kernel-config.mount
 # On a rev 2027.01 board it loads an overlay, which needs configfs mounted.
