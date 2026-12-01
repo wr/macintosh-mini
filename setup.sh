@@ -2305,7 +2305,9 @@ fi
 # themselves; and, while there's no ROM, a ROM page on the owner's network.
 # Once the Mac is running, the same service shows its Settings page on the
 # owner's network (maclock-build/mac_settings.py), saved through mini-link,
-# which is installed just below. See maclock-build/mac_setup.py.
+# which is installed just below, with a Disks window that edits the `disk`
+# lines of the emulator's prefs (maclock-build/mac_disks.py). See
+# maclock-build/mac_setup.py.
 if [[ $INSTALL_SHEEPSHAVER -eq 1 || $INSTALL_BASILISK -eq 1 ]]; then
   install_mac_setup() {
     local f emulator=basilisk prefs="$HOME/.basilisk_ii_prefs"
@@ -2314,7 +2316,7 @@ if [[ $INSTALL_SHEEPSHAVER -eq 1 || $INSTALL_BASILISK -eq 1 ]]; then
     fi
     sudo install -d /usr/local/lib/mac-setup || return $?
     for f in mac_setup.py mac_setup_rom.py mac_setup_web.py mac_setup_screen.py mac_settings.py \
-             web_style.css web_settings.js; do
+             mac_disks.py web_style.css web_settings.js web_disks.css web_disks.js; do
       curl -fL --retry 3 -o "/tmp/$f" "$REPO_RAW/maclock-build/$f" || return $?
       sudo install -m644 "/tmp/$f" "/usr/local/lib/mac-setup/$f" || return $?
     done

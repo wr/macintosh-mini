@@ -419,5 +419,140 @@ class SettingsPage(Server):
             self.assertEqual(r.status, 200, (host, headers))
 
 
+
+class DisksWindow(Server):
+    """The Disks window's requests, against real files in a made-up home folder."""
+
+    def start_disks(self):
+        import test_mac_disks
+        import test_mac_settings
+        settings = test_mac_settings.Base()
+        settings.setUp()
+        case = test_mac_disks.Changing()
+        case.setUp()
+        self.start(phase='off')
+        self.ctl.settings = settings.s
+        self.ctl.disks = self.disks = case.d
+        self.home, self.sys = case.home, case.sys
+        self.H = '192.168.1.23'
+
+    def get_json(self, path='/disks.json'):
+        import json
+        r, data = self.request('GET', path, host=self.H)
+        return r, json.loads(data)
+
+    def post_json(self, path, fields=None, **kw):
+        import json
+        r, data = self.post_form(path, fields or {}, host=kw.pop('host', self.H), **kw)
+        return r, json.loads(data)
+
+    def test_settings_page_has_the_window(self):
+        self.start_disks()
+        _, page = self.request('GET', '/', host=self.H)
+        self.assertIn('<h1>Disks</h1>', page)
+        self.assertIn('MiniDisks.window(document.getElementById("dbody"))', page)
+        self.assertIn('.dr{', page)     # web_disks.css
+
+    def test_no_window_without_disks(self):
+        self.start_disks()
+        self.ctl.disks = None
+        _, page = self.request('GET', '/', host=self.H)
+        self.assertNotIn('MiniDisks', page)
+        r, _ = self.request('GET', '/disks.json', host=self.H)
+        self.assertEqual(r.status, 404)
+        r, j = self.post_json('/disks/restart')
+        self.assertEqual(r.status, 404)
+
+    def test_list(self):
+        self.start_disks()
+        r, j = self.get_json()
+        self.assertEqual(r.getheader('Content-Type'), 'application/json')
+        self.assertEqual([d['name'] for d in j['disks']], ['Macintosh HD', 'System 7', 'Games', 'Spare'])
+        self.assertEqual(j['job']['state'], 'idle')
+
+    def test_upload_as_the_page_sends_it(self):
+        from test_mac_disks import hfs
+        self.start_disks()
+        data = hfs('Uploaded', False, 2 * 1024 * 1024)
+        half = len(data) // 2
+        for at, last in ((0, '0'), (half, '1')):
+            r, body = self.request('POST', '/disks/upload', data[at:at + half], host=self.H, headers={
+                'X-Disk-Name': urllib.parse.quote('Up loaded.dsk'), 'X-Disk-Size': str(len(data)),
+                'X-Disk-Offset': str(at), 'X-Disk-Done': str(at + half), 'X-Disk-Deflate': '0',
+                'X-Disk-Last': last})
+            self.assertEqual(r.status, 200)
+        self.assertEqual(body, '{"file": "Up loaded.dsk"}')
+        self.assertEqual((self.home / 'Up loaded.dsk').read_bytes(), data)
+
+    def test_a_refused_upload_says_why(self):
+        self.start_disks()
+        r, body = self.request('POST', '/disks/upload', b'not a disk at all', host=self.H, headers={
+            'X-Disk-Name': 'x.dmg', 'X-Disk-Size': '17', 'X-Disk-Last': '1'})
+        self.assertIn('Mac OS X', body)
+
+    def test_mount_delete_and_restart_from_a_disk(self):
+        self.start_disks()
+
+        def disk(name):
+            return next(d for d in self.get_json()[1]['disks'] if d['name'] == name)
+        self.assertEqual(self.post_json('/disks/mount', {'file': 'Spare.img', 'on': '1'})[1], {})
+        self.assertEqual((disk('Spare')['mounted'], disk('Spare')['pending']), (True, True))
+        self.post_json('/disks/mount', {'file': 'Spare.img', 'on': '0'})
+        self.assertFalse(disk('Spare')['mounted'])
+        self.assertEqual(self.post_json('/disks/delete', {'file': 'Games.dsk'})[1], {})
+        self.assertTrue(disk('Games')['marked'])
+        self.post_json('/disks/delete', {'file': 'Games.dsk', 'undo': '1'})
+        self.assertEqual((disk('Games')['marked'], disk('Games')['mounted']), (False, True))
+        self.post_json('/disks/delete', {'file': 'Games.dsk'})
+        r, j = self.post_json('/disks/restart', {'file': 'System 7.hda'})
+        self.assertEqual(j, {})
+        self.assertEqual(self.sys.calls, ['restart'])
+        self.assertEqual([d['name'] for d in self.get_json()[1]['disks']], ['System 7', 'Macintosh HD', 'Spare'])
+
+    def test_errors_come_back_for_the_page(self):
+        self.start_disks()
+        _, j = self.post_json('/disks/restart', {'file': 'Games.dsk'})
+        self.assertIn("can't start up", j['error'])
+        _, j = self.post_json('/disks/link', {'url': 'file:///etc/passwd'})
+        self.assertIn("doesn't look right", j['error'])
+        r, j = self.post_json('/disks/format')
+        self.assertEqual(r.status, 404)
+
+    def test_copy(self):
+        import gzip
+        from test_mac_disks import hfs
+        self.start_disks()
+        conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=30)
+        conn.request('GET', '/disks/copy?file=Games.dsk', headers={'Host': self.H})
+        r = conn.getresponse()
+        data = r.read()
+        conn.close()
+        self.assertEqual(r.getheader('Content-Encoding'), 'gzip')
+        self.assertEqual(r.getheader('Content-Disposition'), "attachment; filename*=UTF-8''Games.dsk")
+        self.assertEqual(gzip.decompress(data), hfs('Games', False))
+        self.assertEqual(self.sys.calls, [('pause', True), ('pause', False)])
+        self.assertEqual(self.get_json()[1]['job']['state'], 'done')
+        r, _ = self.request('GET', '/disks/copy?file=nonsense', host=self.H)
+        self.assertEqual(r.status, 409)
+
+    def test_only_the_minis_own_page(self):
+        self.start_disks()
+        for path in ('/disks/restart', '/disks/delete', '/disks/mount', '/disks/link', '/disks/upload'):
+            r, _ = self.post_form(path, {'file': 'Games.dsk'}, host=self.H,
+                                  headers={'Origin': 'http://evil.example'})
+            self.assertEqual(r.status, 403, path)
+        for path in ('/disks.json', '/disks/copy?file=Games.dsk'):
+            r, _ = self.request('GET', path, host='evil.example')
+            self.assertEqual(r.status, 403, path)
+        self.assertEqual(self.sys.calls, [])
+
+    def test_not_during_setup(self):
+        self.start_disks()
+        self.ctl.s['phase'] = 'rom'
+        r, _ = self.request('GET', '/disks.json', host=self.H)
+        self.assertEqual(r.status, 404)
+        r, _ = self.post_form('/disks/restart', {}, host=self.H)
+        self.assertEqual(r.status, 404)
+
 if __name__ == '__main__':
     unittest.main()

@@ -108,17 +108,21 @@ def _asset(name):
 
 STYLE = _asset('web_style.css')
 SETTINGS_JS = _asset('web_settings.js')
+DISKS_STYLE = _asset('web_disks.css')
+DISKS_JS = _asset('web_disks.js')
+PIECE_MAX = 4 * 1024 * 1024     # of an upload, in one request
 PLAY_ICON = ('<svg width="7" height="8" viewBox="0 0 7 8" aria-hidden="true">'
              '<path d="M0 0l7 4-7 4z" fill="currentColor"/></svg>')
 
 
-def page(title, body, head=''):
+def page(title, body, head='', more=''):
+    """One Platinum window. `more` goes after it: another window, scripts."""
     return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             f'<meta name="color-scheme" content="light">{head}'
             f'<title>{html.escape(title)}</title><style>{STYLE}</style></head><body>'
             f'<div class="win"><div class="bar"><h1>{html.escape(title)}</h1></div>'
-            f'<div class="body">{body}</div></div></body></html>')
+            f'<div class="body">{body}</div></div>{more}</body></html>')
 
 
 def _error(msg):
@@ -226,11 +230,12 @@ def _dim_menu(ident, name, label, value, sun, sun_word, sun_name, start, sun_kno
     return out + '</select>'
 
 
-def settings_page(s, note=None, error=None, bad_name=None):
+def settings_page(s, note=None, error=None, bad_name=None, disks=False):
     """The Settings window: two group boxes of rows, as in a control panel,
     the second titled by its checkbox. `s` is mac_settings.Settings.read().
     How the last save went is a toast; bad_name is a name that wasn't taken,
-    shown again to be put right. Saving happens in place (web_settings.js)."""
+    shown again to be put right. Saving happens in place (web_settings.js).
+    With `disks`, the Disks window (web_disks.js) goes under it."""
     esc = html.escape
     chimes = ''.join(f'<option value="{esc(f)}"{" selected" if f == s["chime"] else ""}>{esc(n)}</option>'
                      for f, n in s['chimes'])
@@ -270,7 +275,12 @@ def settings_page(s, note=None, error=None, bad_name=None):
         f'<p class="gnote" id="gnote">{esc(s["note"])}</p></fieldset>'
         f'<div class="foot">{version}<button class="dflt" type="submit">Save</button></div>'
         f'</form><script>{SETTINGS_JS}</script>')
-    return page('Settings', body)
+    if not disks:
+        return page('Settings', body)
+    return page('Settings', body, head=f'<style>{DISKS_STYLE}</style>', more=(
+        '<div class="win" id="disks" style="margin-top:16px"><div class="bar"><h1>Disks</h1></div>'
+        '<div class="body" id="dbody"></div></div>'
+        f'<script>{DISKS_JS}\nMiniDisks.window(document.getElementById("dbody"));</script>'))
 
 
 # --- server ----------------------------------------------------------------
@@ -340,6 +350,75 @@ class Handler(BaseHTTPRequestHandler):
         fields = urllib.parse.parse_qs(body.decode('utf-8', 'replace'), keep_blank_values=True)
         return {k: v[0] for k, v in fields.items()}
 
+    def _json(self, data, status=200):
+        return self._send(status, json.dumps(data), kind='application/json')
+
+    def _disks(self, settings):
+        """The Mac's disks, where there's a Settings page to show them on."""
+        return getattr(self.server.controller, 'disks', None) if settings else None
+
+    def _number(self, header):
+        try:
+            return max(0, int(self.headers.get(header) or 0))
+        except ValueError:
+            return 0
+
+    def _disks_post(self, disks, path):
+        """The Disks window's requests; each answers in JSON, {"error": …}
+        when it couldn't."""
+        from mac_disks import DiskError
+        try:
+            if path == '/disks/upload':
+                data = self._body(PIECE_MAX)
+                if data is None:
+                    raise DiskError('The upload stopped part way.')
+                return self._json(disks.upload_piece(
+                    urllib.parse.unquote(self.headers.get('X-Disk-Name') or 'Disk'),
+                    self._number('X-Disk-Size'), self._number('X-Disk-Offset'), self._number('X-Disk-Done'),
+                    self.headers.get('X-Disk-Deflate') == '1', self.headers.get('X-Disk-Last') == '1', data))
+            form = self._form(8 * 1024)
+            if path == '/disks/link':
+                disks.fetch_link(form.get('url', '').strip())
+            elif path == '/disks/restart':
+                disks.restart(form.get('file', ''))
+            elif path == '/disks/mount':
+                disks.mount(form.get('file', ''), form.get('on') == '1')
+            elif path == '/disks/delete':
+                disks.mark(form.get('file', ''), form.get('undo') != '1')
+            else:
+                return self._json({'error': "The Mini can't do that."}, 404)
+            return self._json({})
+        except DiskError as e:
+            return self._json({'error': str(e)})
+        except OSError:
+            return self._json({'error': "The Mini couldn't change its disks."})
+
+    def _disks_copy(self, disks):
+        from mac_disks import DiskError
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        try:
+            name, f = disks.copy_open(query.get('file', [''])[0])
+        except DiskError as e:
+            return self._send(409, page('Disks', f'<p>{html.escape(str(e))}</p>'))
+        ok = False
+        try:
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/octet-stream')
+            self.send_header('Content-Encoding', 'gzip')    # the browser saves the disk itself
+            self.send_header('Content-Disposition',
+                             "attachment; filename*=UTF-8''" + urllib.parse.quote(name))
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            self.close_connection = True                    # its end is the end of the disk
+            if self.command != 'HEAD':
+                for block in disks.copy_blocks(f):
+                    self.wfile.write(block)
+            ok = True
+        except OSError:
+            pass    # the browser went away
+        finally:
+            disks.copy_close(f, ok)
+
     def _save_settings(self, ctl, settings):
         with self.server.save_lock:
             result = settings.save(self._form(8 * 1024))
@@ -366,7 +445,8 @@ class Handler(BaseHTTPRequestHandler):
         if go:
             return self._send(302, '', {'Location': go})
         return self._send(200, settings_page(settings.read(), note=None if error else 'Saved',
-                                             error=error, bad_name=bad_name))
+                                             error=error, bad_name=bad_name,
+                                             disks=self._disks(settings) is not None))
 
     def do_HEAD(self):
         self.do_GET()
@@ -389,7 +469,15 @@ class Handler(BaseHTTPRequestHandler):
         if settings and path == '/':
             # Saved under a new name: the page moved to it, and says so there
             saved = urllib.parse.urlsplit(self.path).query == 'saved'
-            return self._send(200, settings_page(settings.read(), note='Saved' if saved else None))
+            return self._send(200, settings_page(settings.read(), note='Saved' if saved else None,
+                                                 disks=self._disks(settings) is not None))
+        if self._disks(settings) and path in ('/disks.json', '/disks/copy'):
+            # Not for another site's page to read, or to pause the Mac with
+            if not self._own_page(settings):
+                return self._send(403, page('Not here', "<p>Open the Mini's own page to see its disks.</p>"))
+            if path == '/disks.json':
+                return self._send(200, json.dumps(self._disks(settings).listing()), kind='application/json')
+            return self._disks_copy(self._disks(settings))
         return self._send(404, page('Not here', '<p>Nothing to set up right now.</p>'))
 
     def do_POST(self):
@@ -422,12 +510,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, rom_page(s, str(e)))
             return self._rom_result(ctl, s, data)
         settings = self._settings(s)
-        if settings and path in ('/settings', '/play'):
+        if settings and (path in ('/settings', '/play') or path.startswith('/disks/')):
             if not self._own_page(settings):
                 return self._send(403, page('Not here', "<p>Open the Mini's own page to change its settings.</p>"))
             if path == '/play':
                 settings.play(self._form(512).get('chime', ''))
                 return self._send(200, 'ok', kind='text/plain')
+            if path.startswith('/disks/'):
+                if not self._disks(settings):
+                    return self._json({'error': "The Mini can't do that."}, 404)
+                return self._disks_post(self._disks(settings), path)
             return self._save_settings(ctl, settings)
         return self._send(404, page('Not here', '<p>Nothing to set up right now.</p>'))
 
