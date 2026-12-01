@@ -71,6 +71,7 @@ APPLY = "/usr/local/sbin/mini-link-apply"
 POWER_SUPPLY = "/sys/class/power_supply"
 RUN_DIR = "/run/brightness-control"     # brightness_control.py's level and socket
 INSTALL_STATE = "/etc/macintosh-mini.conf"
+WEB_PASSWORD = "/var/lib/mac-setup/web-password"    # there while the web page asks for one (web_auth.py)
 
 
 def log(message):
@@ -321,13 +322,14 @@ class Mini:
     the tests."""
 
     def __init__(self, home=None, power_supply=POWER_SUPPLY, run_dir=RUN_DIR,
-                 install_state=INSTALL_STATE, night_conf=None, wifi=None,
+                 install_state=INSTALL_STATE, web_password=WEB_PASSWORD, night_conf=None, wifi=None,
                  apply=apply, spawn=spawn, send_level=send_level,
                  zone=None, zone_tabs=None, now=None):
         self.home = home or os.path.expanduser("~")
         self.power_supply = power_supply
         self.run_dir = run_dir
         self.install_state = install_state
+        self.web_password = web_password
         self.night_conf = night_conf
         self.wifi = wifi or Wifi().read
         self.apply = apply
@@ -495,19 +497,33 @@ class Mini:
             return PARAM_ERR
         return 0 if self.spawn("--play", str(n)) else IO_ERR
 
+    def web(self):
+        """'MW': whether the web page asks for a password. Only root can read
+        the file, but anyone can see that it's there."""
+        return struct.pack(">H", 1 if os.path.exists(self.web_password) else 0)
+
+    def web_password_off(self, p0):
+        """'Mw': the way back in when the password is forgotten. Mac OS can't
+        set one: that's done on the page, or in the installer."""
+        if p0 != 0:
+            return PARAM_ERR
+        return 0 if self.apply("web-password", "off") else IO_ERR
+
     def answer(self, code, p0=0, p1=0, p2=0):
         """The whole reply to one request."""
         blocks = {0x4D53: self.status,          # 'MS'
                   0x4D43: self.chimes,          # 'MC'
                   0x4D50: self.settings,        # 'MP'
-                  0x4D5A: self.zones_block}     # 'MZ'
+                  0x4D5A: self.zones_block,     # 'MZ'
+                  0x4D57: self.web}             # 'MW'
         sets = {0x4D63: lambda: self.set_chime(p0),         # 'Mc'
                 0x4D64: lambda: self.set_dim(p0),           # 'Md'
                 0x4D74: lambda: self.set_times(p0, p1),     # 'Mt'
                 0x4D6C: lambda: self.set_dim_level(p0),     # 'Ml'
                 0x4D7A: lambda: self.set_zone(p0),          # 'Mz'
                 0x4D62: lambda: self.set_brightness(p0),    # 'Mb'
-                0x4D70: lambda: self.play_chime(p0)}        # 'Mp'
+                0x4D70: lambda: self.play_chime(p0),        # 'Mp'
+                0x4D77: lambda: self.web_password_off(p0)}  # 'Mw'
         try:
             if code in blocks:
                 return reply(code, blocks[code]())

@@ -5,7 +5,7 @@
 # ####################################
 # mini_link_apply.py, installed as /usr/local/sbin/mini-link-apply
 #
-# The three things mini-link changes that need root. mini-link runs as the
+# The four things mini-link changes that need root. mini-link runs as the
 # person logged in, and setup.sh lets that person run this one program as
 # root (/etc/sudoers.d/020-mini-link), so everything here is checked as if
 # anyone had typed it:
@@ -21,6 +21,10 @@
 #       /usr/local/bin, where the launcher plays them from. Each has to be a
 #       plain file the caller owns, a WAV, and no bigger than 4 MB. With no
 #       chime.wav there, the installed chime is removed (no startup chime).
+#   mini-link-apply web-password off
+#       turns the web page's password off (web_auth.py), for an owner who
+#       forgot it. Nothing here sets one: that's done on the page, or in
+#       the installer.
 #
 # Exit 0 when done, 2 for anything it won't do.
 # ####################################
@@ -39,6 +43,7 @@ TIMEZONE_FILE = "/etc/timezone"
 SOUND_DIR = "/usr/local/bin"
 SOUNDS = ("chime.wav", "crash.wav")
 MOST_SOUND_BYTES = 4 * 1024 * 1024
+WEB_PASSWORD = "/var/lib/mac-setup/web-password"
 
 
 class Refused(Exception):
@@ -148,6 +153,13 @@ def install_sounds(home, owner, sound_dir=SOUND_DIR):
                 pass
 
 
+def web_password_off(path=WEB_PASSWORD):
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+
+
 def caller():
     """The uid and home folder of whoever ran sudo."""
     import pwd
@@ -167,9 +179,11 @@ def main(argv):
         elif len(argv) == 2 and argv[1] == "sounds":
             uid, home = caller()
             install_sounds(home, uid)
+        elif argv[1:] == ["web-password", "off"]:
+            web_password_off()
         else:
             raise Refused("usage: mini-link-apply zone <Area/City> | "
-                          "night <on> <from> <until> <level> | sounds")
+                          "night <on> <from> <until> <level> | sounds | web-password off")
     except (Refused, OSError) as e:
         print(f"mini-link-apply: {e}", file=sys.stderr)
         return 2

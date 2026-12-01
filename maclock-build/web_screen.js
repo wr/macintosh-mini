@@ -4,6 +4,8 @@
 // The Macintosh Mini ESP32's main/web_screen.js, with what the Pi needs: its
 // screen can come as 32 bits a pixel (two layouts), and System Stats has no Mac OS memory to show,
 // no Wi-Fi radio version, and a Mac that may not be a 680x0. All harmless on the ESP32.
+// The Pi also says why it closed the screen when the web page password changes
+// (close code 1008), so the page that changed it carries on without a notice.
 // The screen only watches until it's clicked; then the mouse and keys go to
 // the Mac. Keys go as USB key codes, which the Mini turns into Mac keys.
 (function () {
@@ -190,15 +192,21 @@
     clearTimeout(ledOff);
     ledOff = setTimeout(function () { led.classList.remove("on"); }, 80);
   }
-  function lost() {
-    if (ws) { ws.onclose = ws.onmessage = null; try { ws.close(); } catch (e) {} ws = null; }
+  function lost(e) {
+    // 1008: the Mini closed it because the web page password changed. The
+    // browser that changed it is still signed in, so it asks again at once
+    // and says nothing; any other finds it must sign in
+    var again = !!e && e.code === 1008;
+    if (ws) { ws.onclose = ws.onmessage = null; try { ws.close(); } catch (e2) {} ws = null; }
     using = false; mac.classList.remove("using"); cmdUp();
-    shot.classList.add("lost");
-    show(LOST);
+    if (!again) {
+      shot.classList.add("lost");
+      show(LOST);
+    }
     // Closed because the password changed? This answer says so, and the page
     // goes to sign in (web_settings.js)
     fetch("/about.json", { cache: "no-store" }).catch(function () {});
-    setTimeout(connect, 2000);
+    setTimeout(connect, again ? 0 : 2000);
   }
   // 10 s, not less: a settings page fetching a chime holds up the server meanwhile
   setInterval(function () { if (ws && performance.now() - heard > 10000) lost(); }, 1000);
