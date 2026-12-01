@@ -252,7 +252,8 @@ class FromMemory(unittest.TestCase):
         rnd = random.Random(seed)
         if kind == b'G':
             return bytes(b for _ in range(self.MW * self.MH) for b in (rnd.randrange(128), rnd.randrange(256)))
-        return bytes(b for _ in range(self.MW * self.MH) for b in (0, rnd.randrange(256), rnd.randrange(256), rnd.randrange(256)))
+        # the first byte of each is spare, and Mac OS leaves anything in it
+        return bytes(b for _ in range(self.MW * self.MH) for b in (rnd.choice((0, 255)), rnd.randrange(256), rnd.randrange(256), rnd.randrange(256)))
 
     def emulator(self, kind, at=0x3000, spare=4096, name='BasiliskII'):
         """A made-up /proc with one emulator whose memory holds a Mac screen."""
@@ -265,8 +266,7 @@ class FromMemory(unittest.TestCase):
             f.write(name + '\n')
         size = len(self.mac) + spare
         with open(f'{proc}/42/maps', 'w') as f:
-            f.write(f'00001000-00003000 r--p 00000000 00:00 0\n'              # right against it, as the Mac's memory can be
-                    f'{at:08x}-{at + 4096:08x} r--p 00000000 00:00 0\n'           # one block, listed in two pieces
+            f.write(f'00001000-{at + 4096:08x} r--p 00000000 00:00 0\n'           # listed as one with what's before it
                     f'{at + 4096:08x}-{at + size:08x} rw-p 00000000 00:00 0\n'
                     f'00900000-00a00000 rw-p 00000000 00:00 0          [heap]\n'
                     f'00b00000-00c00000 r-xp 00000000 b3:02 77         /usr/bin/BasiliskII\n')
@@ -285,10 +285,10 @@ class FromMemory(unittest.TestCase):
         self.assertEqual(ms.mac_pixels(b'G', bytes((0, 0, 255, 0, 255, 255, 255, 0))), b'\x7c\x00\x7f\xff')
         self.assertEqual(ms.mac_pixels(b'H', bytes((1, 2, 3, 9))), bytes((0, 3, 2, 1)))
 
-    def test_where_a_screen_could_begin(self):
+    def test_blocks(self):
         text = ('1000-2000 r--p 0 00:00 0\n2000-5000 rw-p 0 00:00 0\n6000-7000 ---p 0 00:00 0\n'
                 '7000-8000 rw-p 0 00:00 0 [heap]\n9000-a000 rw-p 0 00:00 0\n')
-        self.assertEqual(ms.anonymous_starts(text), [(0x1000, 0x4000), (0x2000, 0x3000), (0x9000, 0x1000)])
+        self.assertEqual(ms.anonymous_blocks(text), [(0x1000, 0x4000, [0x1000, 0x2000]), (0x9000, 0x1000, [0x9000])])
 
     def test_found_at_thousands_and_at_millions(self):
         real = ms.STRETCH
@@ -355,6 +355,167 @@ class FromMemory(unittest.TestCase):
         self.assertEqual([r.memory_still_right() for _ in range(3)], [True, True, False])
 
 
+class PaletteColours(FromMemory):
+    """256 colours down to black and white: the screen is numbers in a
+    palette, learnt by setting memory beside the window."""
+
+    def palette(self, bits):
+        import random
+        rnd = random.Random(bits)
+        colours = [(255, 255, 255)] + [(rnd.randrange(256), rnd.randrange(256), rnd.randrange(256))
+                                       for _ in range((1 << bits) - 2)] + [(0, 0, 0)]
+        return colours
+
+    def numbers(self, bits, seed=3):
+        import random
+        rnd = random.Random(seed)
+        return [rnd.randrange(1 << bits) for _ in range(self.MW * self.MH)]
+
+    def packed(self, numbers, bits):
+        out = bytearray()
+        per = 8 // bits
+        for i in range(0, len(numbers), per):
+            b = 0
+            for n in numbers[i:i + per]:
+                b = b << bits | n
+            out.append(b)
+        return bytes(out)
+
+    def window(self, numbers, colours):
+        return b''.join(bytes((colours[n][2], colours[n][1], colours[n][0], 0)) for n in numbers)
+
+    def machine(self, bits):
+        import tempfile
+        real = ms.STRETCH
+        ms.STRETCH = 16
+        self.addCleanup(setattr, ms, 'STRETCH', real)
+        self.colours = self.palette(bits)
+        self.nums = self.numbers(bits)
+        self.mac = self.packed(self.nums, bits)
+        proc = tempfile.mkdtemp()
+        os.mkdir(f'{proc}/42')
+        with open(f'{proc}/42/comm', 'w') as f:
+            f.write('BasiliskII\n')
+        at = 0x3000
+        with open(f'{proc}/42/maps', 'w') as f:
+            f.write(f'00001000-{at + 4096:08x} rw-p 00000000 00:00 0\n{at + 4096:08x}-{at + 8192:08x} r--p 00000000 00:00 0\n')
+        with open(f'{proc}/42/mem', 'wb') as f:
+            f.seek(at)
+            f.write(self.mac)
+            f.truncate(at + 8192)
+        d = FakeDisplay()
+        d.size = (self.MW, self.MH)
+        row = self.MW * 4
+        d.grab = lambda: (row, self.window(self.nums, self.colours))
+        d.rows = lambda y, count: (row, self.window(self.nums, self.colours)[y * row:(y + count) * row])
+        return proc, d, at
+
+    def test_pixel_numbers(self):
+        self.assertEqual(ms.pixel_numbers(b'\xa5', 1), [b'\x01', b'\x00', b'\x01', b'\x00', b'\x00', b'\x01', b'\x00', b'\x01'])
+        self.assertEqual(ms.pixel_numbers(b'\x1b\xe4', 2), [b'\x00\x03', b'\x01\x02', b'\x02\x01', b'\x03\x00'])
+        self.assertEqual(ms.pixel_numbers(b'\x4f', 4), [b'\x04', b'\x0f'])
+        self.assertEqual(ms.pixel_numbers(b'\x4f', 8), [b'\x4f'])
+
+    def test_found_and_its_palette_learnt_at_every_depth(self):
+        for bits in (8, 4, 2, 1):
+            proc, d, at = self.machine(bits)
+            m = ms.find_mac_memory(d, proc=proc)
+            self.assertIsNotNone(m, bits)
+            self.assertEqual((m.address, m.kind, m.bits, m.row), (at, str(bits).encode(), bits, self.MW * bits // 8))
+            for n in set(self.nums):
+                self.assertEqual(tuple(m.palette[n * 3:n * 3 + 3]), self.colours[n], (bits, n))
+            self.assertEqual(m.known, set(self.nums))
+            m.close()
+
+    def test_black_and_white_desktop_pattern(self):
+        """Every other pixel black: the same byte all along a row, which is
+        still a screen."""
+        proc, d, at = self.machine(1)
+        self.nums = [(x + y) % 2 for y in range(self.MH) for x in range(self.MW)]
+        for y in (3, 8, 12):       # and a few rows with something else on them, as any screen has
+            self.nums[y * self.MW + 5:y * self.MW + 20] = [1] * 15
+        with open(f'{proc}/42/mem', 'r+b') as f:
+            f.seek(at)
+            f.write(self.packed(self.nums, 1))
+        m = ms.find_mac_memory(d, proc=proc)
+        self.assertIsNotNone(m)
+        self.assertEqual((m.kind, m.address), (b'1', at))
+        m.close()
+
+    def test_black_and_white(self):
+        proc, d, _ = self.machine(1)
+        m = ms.find_mac_memory(d, proc=proc)
+        self.assertEqual(bytes(m.palette[:6]), b'\xff\xff\xff\x00\x00\x00')      # 0 is white, 1 is black
+        m.close()
+
+    def reading_at(self, bits):
+        proc, d, at = self.machine(bits)
+        r = ms.Reading(d)
+        r.attach(ms.find_mac_memory(d, proc=proc))
+        return proc, d, r, at
+
+    def test_reading_tells_the_pages_the_palette(self):
+        proc, d, r, at = self.reading_at(4)
+        self.assertTrue(r.palette_news)
+        self.assertEqual(r.everything(), [(0, self.MH)])
+        self.assertEqual((r.kind, r.row), (b'4', self.MW // 2))
+
+    def test_a_number_not_met_before_sends_it_to_the_window(self):
+        proc, d, r, at = self.reading_at(8)
+        self.nums = [n if n != 7 else 8 for n in self.nums]     # the screen without number 7, for now
+        with open(f'{proc}/42/mem', 'r+b') as f:
+            f.seek(at)
+            f.write(self.packed(self.nums, 8))
+        r.attach(ms.find_mac_memory(d, proc=proc))
+        r.everything()
+        self.assertNotIn(7, r.memory.known)
+        r.palette_news = False
+        self.nums[5 * self.MW + 3] = 7                           # Mac OS draws with it
+        with open(f'{proc}/42/mem', 'r+b') as f:
+            f.seek(at)
+            f.write(self.packed(self.nums, 8))
+        self.assertEqual(r.everything(), [(0, self.MH)])         # the whole screen again, with the palette
+        self.assertTrue(r.palette_news)
+        self.assertEqual(tuple(r.memory.palette[21:24]), self.colours[7])
+
+    def test_a_palette_that_changes_is_learnt_again_at_the_check(self):
+        proc, d, r, at = self.reading_at(2)
+        r.everything()
+        self.assertTrue(r.memory_still_right())
+        r.palette_news = False
+        self.colours[1] = (9, 99, 199)                           # Mac OS changes a colour
+        self.assertTrue(r.memory_still_right())                  # one strike, and it looks again
+        self.assertTrue(r.palette_news)
+        self.assertEqual(tuple(r.memory.palette[3:6]), (9, 99, 199))
+        self.assertTrue(r.memory_still_right())
+        self.assertEqual(r.strikes, 0)
+
+    def test_the_wrong_block_is_given_up(self):
+        proc, d, r, at = self.reading_at(8)
+        with open(f'{proc}/42/mem', 'r+b') as f:                 # the screen has moved; this is something else
+            f.seek(at)
+            f.write(bytes(range(256)) * (len(self.mac) // 256))
+        self.assertEqual([r.memory_still_right() for _ in range(3)], [True, True, False])
+
+    def test_pages_get_the_palette_once_each_time_it_changes(self):
+        s = ms.Screen(lambda: FakeReader(), lambda: None)
+        got = []
+        page = s.open(got.append)
+        self.addCleanup(s.close, page)
+        pal = bytes(range(256)) * 3
+        s.take_palette(pal)
+        s.take(ms.frame_message(W, H, 1, [(0, H)], bytes(H), b'1')[5:], b'1')
+
+        def head(message):
+            body = zlib.decompress(message[1:])
+            return body[0], body[1], body[10:778] if body[1] & 1 else None
+        self.assertEqual(head(s.message({0}, page)), (1, 1, pal))
+        self.assertEqual(head(s.message({0}, page)), (1, 0, None))       # it has it now
+        s.take_palette(bytes(768))
+        self.assertEqual(head(s.message({0}, page)), (1, 1, bytes(768)))
+        self.assertEqual(head(s.message({0})), (1, 1, bytes(768)))       # nobody in particular: always with it
+
+
 class WaitingForTheMac(unittest.TestCase):
     """The reader with a display that says when the emulator has drawn."""
 
@@ -376,7 +537,7 @@ class WaitingForTheMac(unittest.TestCase):
         to_r, to_w = os.pipe()
         from_r, from_w = os.pipe()
         t = threading.Thread(target=ms.reader_main, args=(d, to_r, from_w),
-                             kwargs={'find': lambda display: None}, daemon=True)
+                             kwargs={'find': lambda display, thorough=True: None}, daemon=True)
         t.start()
         os.write(to_w, b'rate 30\n')
         time.sleep(0.3)                 # the whole screen has gone out, and it's still
