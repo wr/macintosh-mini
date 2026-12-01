@@ -85,6 +85,9 @@ class Portal(Server):
         self.assertIn('<label for="mp2">Retype password</label>', page)
         self.assertIn('This is the password for the Linux system running under the emulator, '
                       'signed in as <b>mac</b>. Used for SSH and system-level actions.', page)
+        # set apart from the Wi-Fi fields by a rule
+        self.assertRegex(page, r'name="password"[^>]*><div style="[^"]*border-top:1px solid[^"]*">'
+                               r'<label for="mp">')
 
     def test_portal_hides_password_fields_when_not_needed(self):
         self.start(needs_password=False)

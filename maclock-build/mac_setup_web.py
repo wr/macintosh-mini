@@ -145,12 +145,16 @@ def portal_page(state, error=None):
         # The login's password, not root's: root has none, and the login can sudo
         user = state.get('user')
         who = f', signed in as <b>{html.escape(user)}</b>' if user else ''
-        mac = ('<label for="mp">Password for the Raspberry Pi</label>'
+        # Under a rule of its own, like the one between a group's rows: it
+        # isn't part of joining the Wi-Fi
+        mac = ('<div style="margin-top:18px;padding-top:2px;border-top:1px solid var(--hair);'
+               'box-shadow:inset 0 1px 0 #fff">'
+               '<label for="mp">Password for the Raspberry Pi</label>'
                '<input id="mp" name="mac_password" type="password" autocomplete="new-password" required>'
                '<label for="mp2">Retype password</label>'
                '<input id="mp2" name="mac_password2" type="password" autocomplete="new-password" required>'
                '<p class="small" style="margin:8px 0 0">This is the password for the Linux system '
-               f'running under the emulator{who}. Used for SSH and system-level actions.</p>')
+               f'running under the emulator{who}. Used for SSH and system-level actions.</p></div>')
     body = (_error(error or state.get('error'))
             + '<form method="post" action="/connect">'
             '<label for="n">Your Wi-Fi network</label>'
