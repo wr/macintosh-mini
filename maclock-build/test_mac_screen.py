@@ -1,0 +1,382 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Wells Riley
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Tests for mac_screen.py: the reader, the WebSocket and the pages' share of the Mac.
+
+Run: python3 -m unittest test_mac_screen
+"""
+
+import os
+import struct
+import threading
+import time
+import unittest
+import zlib
+
+import mac_screen as ms
+
+W, H, ROW = 8, 6, 32
+
+
+def picture(*rows_set):
+    """A W x H screen, black but for the rows named, each filled with its number."""
+    data = bytearray(ROW * H)
+    for y in rows_set:
+        data[y * ROW:(y + 1) * ROW] = bytes([y + 1]) * ROW
+    return bytes(data)
+
+
+def unpack_page(message):
+    """A binary message to a page, as web_screen.js reads it: (bits, flags,
+    width, height, row, {row number: pixels})."""
+    assert message[0] == 1
+    body = zlib.decompress(message[1:])
+    bits, flags, w, h, row, n = struct.unpack_from('<BB4H', body, 0)
+    runs = [struct.unpack_from('<2H', body, 10 + 4 * i) for i in range(n)]
+    at, rows = 10 + 4 * n, {}
+    for y, count in runs:
+        for i in range(count):
+            rows[y + i] = body[at:at + row]
+            at += row
+    assert at == len(body)
+    return bits, flags, w, h, row, rows
+
+
+class Rows(unittest.TestCase):
+
+    def test_changed_runs(self):
+        a = picture()
+        self.assertEqual(ms.changed_runs(None, a, ROW, H), [(0, H)])
+        self.assertEqual(ms.changed_runs(a, a, ROW, H), [])
+        self.assertEqual(ms.changed_runs(a, picture(1, 2, 5), ROW, H), [(1, 2), (5, 1)])
+        self.assertEqual(ms.changed_runs(a, picture(0), ROW, H), [(0, 1)])
+        self.assertEqual(ms.changed_runs(b'short', a, ROW, H), [(0, H)])    # the screen changed size
+
+    def test_frame_message(self):
+        m = ms.frame_message(W, H, ROW, [(1, 2), (5, 1)], picture(1, 2, 5))
+        self.assertEqual(m[:1], b'F')
+        self.assertEqual(struct.unpack_from('<I', m, 1)[0], len(m) - 5)
+        self.assertEqual(struct.unpack_from('<4H', m, 5), (W, H, ROW, 2))
+        self.assertEqual(m[-ROW:], bytes([6]) * ROW)
+
+
+class FakeDisplay:
+    def __init__(self):
+        self.window = None
+        self.size = (W, H)
+        self.there = True
+        self.screens = [picture()]
+        self.did = []
+
+    def find(self):
+        self.window = 1 if self.there else None
+        return self.there
+
+    def grab(self):
+        if len(self.screens) > 1:
+            return ROW, self.screens.pop(0)
+        return ROW, self.screens[0]
+
+    def pointer(self, x, y):
+        self.did.append(('m', x, y))
+
+    def button(self, down):
+        self.did.append(('b', down))
+
+    def key(self, code, down):
+        self.did.append(('k', code, down))
+
+
+class Reader(unittest.TestCase):
+
+    def run_reader(self, display, lines, reads=3):
+        to_r, to_w = os.pipe()
+        from_r, from_w = os.pipe()
+        t = threading.Thread(target=ms.reader_main, args=(display, to_r, from_w), daemon=True)
+        t.start()
+        os.write(to_w, b'rate 30\n')
+        for line in lines:
+            os.write(to_w, line.encode() + b'\n')
+        time.sleep(reads / 30 + 0.2)
+        os.close(to_w)
+        t.join(2)
+        self.assertFalse(t.is_alive())
+        os.close(from_w)
+        out = b''
+        while True:
+            more = os.read(from_r, 65536)
+            if not more:
+                break
+            out += more
+        frames = []
+        while out:
+            self.assertEqual(out[:1], b'F')
+            n = struct.unpack_from('<I', out, 1)[0]
+            frames.append(out[5:5 + n])
+            out = out[5 + n:]
+        return frames
+
+    def test_whole_screen_first_then_only_what_changed(self):
+        d = FakeDisplay()
+        d.screens = [picture(), picture(), picture(2), picture(2)]
+        frames = self.run_reader(d, [], reads=6)
+        self.assertEqual(struct.unpack_from('<4H', frames[0], 0), (W, H, ROW, 1))
+        self.assertEqual(struct.unpack_from('<2H', frames[0], 8), (0, H))
+        self.assertEqual(len(frames), 2)
+        self.assertEqual(struct.unpack_from('<2H', frames[1], 8), (2, 1))
+
+    def test_mouse_and_keys_go_to_the_display(self):
+        d = FakeDisplay()
+        self.run_reader(d, ['m 3 4', 'b 1', 'b 0', 'k 38 1', 'k 38 0', 'nonsense', 'm x y', 'k'])
+        self.assertEqual(d.did, [('m', 3, 4), ('b', True), ('b', False), ('k', 38, True), ('k', 38, False)])
+
+    def test_full_sends_everything_again(self):
+        d = FakeDisplay()
+        frames = self.run_reader(d, [], reads=3)
+        self.assertEqual(len(frames), 1)
+        d2 = FakeDisplay()
+        to_r, to_w = os.pipe()
+        from_r, from_w = os.pipe()
+        t = threading.Thread(target=ms.reader_main, args=(d2, to_r, from_w), daemon=True)
+        t.start()
+        os.write(to_w, b'rate 30\n')
+        time.sleep(0.2)
+        os.write(to_w, b'full\n')
+        time.sleep(0.2)
+        os.close(to_w)
+        t.join(2)
+        os.close(from_w)
+        out = os.read(from_r, 65536)
+        self.assertEqual(out.count(b'F' + struct.pack('<I', 8 + 4 + ROW * H)), 2)
+
+    def test_no_window_is_waited_for(self):
+        d = FakeDisplay()
+        d.there = False
+        self.assertEqual(self.run_reader(d, []), [])
+
+
+class WebSocket(unittest.TestCase):
+
+    def test_accept_is_the_standards_example(self):
+        self.assertEqual(ms.ws_accept('dGhlIHNhbXBsZSBub25jZQ=='), 's3pPLMBiTxaQ9kYGzzhZRbK+xOo=')
+
+    def test_frames_out(self):
+        self.assertEqual(ms.ws_frame(b'hi'), b'\x81\x02hi')
+        self.assertEqual(ms.ws_frame(b'x' * 200, binary=True)[:4], b'\x82\x7e\x00\xc8')
+        self.assertEqual(ms.ws_frame(b'x' * 70000, binary=True)[:10], b'\x82\x7f' + struct.pack('>Q', 70000))
+
+    def masked(self, payload, op=1, fin=True):
+        mask = b'\x01\x02\x03\x04'
+        n = len(payload)
+        head = bytes([(0x80 if fin else 0) | op]) + (bytes([0x80 | n]) if n < 126
+                                                      else bytes([0x80 | 126]) + struct.pack('>H', n))
+        return head + mask + bytes(c ^ mask[i & 3] for i, c in enumerate(payload))
+
+    def read(self, data):
+        buf = [data]
+
+        def recv(n):
+            out, buf[0] = buf[0][:n], buf[0][n:]
+            if len(out) < n:
+                raise ms.WsClosed()
+            return out
+        return ms.ws_read(recv)
+
+    def test_frames_in(self):
+        self.assertEqual(self.read(self.masked(b'm 10 20')), (1, b'm 10 20'))
+        self.assertEqual(self.read(self.masked(b'p ' + b'x' * 300)), (1, b'p ' + b'x' * 300))
+        self.assertEqual(self.read(self.masked(b'', op=8)), (8, b''))
+
+    def test_what_a_page_wouldnt_send_closes_it(self):
+        for bad in (b'\x81\x02hi',                              # not masked
+                    self.masked(b'half', fin=False),            # in pieces
+                    b'\x81\xff' + struct.pack('>Q', 1 << 40)):  # enormous
+            with self.assertRaises(ms.WsClosed):
+                self.read(bad)
+
+
+class FakeReader:
+    """What Screen sees of the reader's process."""
+
+    class In:
+        def __init__(self):
+            self.lines = []
+
+        def write(self, data):
+            self.lines += data.decode().split('\n')[:-1]
+
+        def flush(self):
+            pass
+
+        def close(self):
+            pass
+
+    class Out:
+        def read(self, n):
+            time.sleep(60)
+            return b''
+
+    def __init__(self):
+        self.stdin, self.stdout = self.In(), self.Out()
+        self.ended = False
+
+    def terminate(self):
+        self.ended = True
+
+
+class Sharing(unittest.TestCase):
+
+    def setUp(self):
+        self.readers, self.restarts = [], []
+
+        def start():
+            self.readers.append(FakeReader())
+            return self.readers[-1]
+        self.s = ms.Screen(start, lambda: self.restarts.append(1))
+
+    def open(self):
+        got = []
+        page = self.s.open(got.append)
+        self.addCleanup(self.s.close, page)
+        return page, got
+
+    def lines(self):
+        return self.readers[-1].stdin.lines
+
+    def wait(self, got, n, secs=3):
+        end = time.time() + secs
+        while len(got) < n and time.time() < end:
+            time.sleep(0.01)
+        return got
+
+    def heard(self, got, text, secs=3):
+        end = time.time() + secs
+        while text not in self.texts(got) and time.time() < end:
+            time.sleep(0.01)
+        return text in self.texts(got)
+
+    def texts(self, got):
+        return [m[2:].decode() for m in got if m[0] == 0x81]
+
+    def frame(self, *rows):
+        self.s.take(ms.frame_message(W, H, ROW, [(0, H)], picture(*rows))[5:])
+
+    def test_reader_runs_only_while_a_page_is_open(self):
+        self.assertEqual(self.readers, [])
+        a, _ = self.open()
+        b, _ = self.open()
+        self.assertEqual(len(self.readers), 1)
+        self.s.close(a)
+        self.assertFalse(self.readers[0].ended)
+        self.s.close(b)
+        self.assertTrue(self.readers[0].ended)
+
+    def test_a_new_page_is_told_it_watches_and_gets_the_whole_screen(self):
+        first, _ = self.open()      # the reader is running and has read the screen
+        self.frame(2)
+        page, got = self.open()
+        self.wait(got, 3)
+        self.assertEqual(self.texts(got)[:2], ['watching', 'restart now'])
+        binary = [m for m in got if m[0] == 0x82]
+        bits, flags, w, h, row, rows = unpack_page(binary[0][2:] if binary[0][1] < 126 else binary[0][4:])
+        self.assertEqual((bits, flags, w, h, row), (32, 0, W, H, ROW))
+        self.assertEqual(sorted(rows), list(range(H)))
+        self.assertEqual(rows[2], bytes([3]) * ROW)
+
+    def test_message_carries_only_the_rows_asked_for(self):
+        self.open()
+        self.frame(1, 2, 5)
+        bits, flags, w, h, row, rows = unpack_page(self.s.message({1, 2, 5, 99}))
+        self.assertEqual(sorted(rows), [1, 2, 5])
+        self.assertEqual(rows[5], bytes([6]) * ROW)
+        self.assertIsNone(ms.Screen(lambda: None, lambda: None).message({0}))
+
+    def test_too_many_pages(self):
+        for _ in range(ms.MAX_PAGES):
+            self.open()
+        self.assertIsNone(self.s.open(lambda data: None))
+
+    def test_only_the_page_using_the_mac_moves_it(self):
+        self.frame()
+        a, got_a = self.open()
+        b, got_b = self.open()
+        self.s.command(a, 'm 3 4')
+        self.assertNotIn('m 3 4', self.lines())
+        self.s.command(a, 'use')
+        self.assertIn('rate 15', self.lines())
+        self.s.command(a, 'm 3 4')
+        self.s.command(a, 'b 1')
+        self.s.command(b, 'm 1 1')
+        self.s.command(a, 'm 800 4')        # off the screen
+        self.assertEqual([x for x in self.lines() if x[0] in 'mb'], ['m 3 4', 'b 1'])
+        self.assertTrue(self.heard(got_a, 'using'))
+
+    def test_taking_the_mac_lets_go_of_what_the_other_page_held(self):
+        self.frame()
+        a, got_a = self.open()
+        b, _ = self.open()
+        self.s.command(a, 'use')
+        self.s.command(a, 'k 227 1')        # Command
+        self.s.command(a, 'k 4 1')          # A
+        self.s.command(a, 'b 1')
+        del self.lines()[:]
+        self.s.command(b, 'use')
+        self.assertEqual(sorted(x for x in self.lines() if x[0] in 'kb'), ['b 0', 'k 38 0', 'k 64 0'])
+        self.assertTrue(self.heard(got_a, 'taken'))
+
+    def test_a_page_that_goes_lets_go_too(self):
+        self.frame()
+        a, _ = self.open()
+        self.open()
+        self.s.command(a, 'use')
+        self.s.command(a, 'k 225 1')
+        self.s.close(a)
+        self.assertEqual(self.lines()[-2:], ['k 50 0', 'rate 4'])
+
+    def test_keys(self):
+        self.frame()
+        a, _ = self.open()
+        self.s.command(a, 'use')
+        del self.lines()[:]
+        for line in ('k 4 1', 'k 4 1', 'k 4 0', 'k 4 0', 'k 999 1', 'k x 1', 'k 227 1', 'k 226 1', 'r'):
+            self.s.command(a, line)
+        # A is X key 38; Command is the PC's Alt (64), Option its Windows key (133)
+        self.assertEqual(self.lines(), ['k 38 1', 'k 38 0', 'k 64 1', 'k 133 1', 'k 133 0', 'k 64 0'])
+
+    def test_typed_characters(self):
+        self.frame()
+        a, _ = self.open()
+        self.s.command(a, 'use')
+        del self.lines()[:]
+        self.s.command(a, 'c 97')       # a
+        self.s.command(a, 'c 63')       # ?
+        self.s.command(a, 'c 7')        # nothing to press
+        self.assertEqual(self.lines(), ['k 38 1', 'k 38 0', 'k 50 1', 'k 61 1', 'k 61 0', 'k 50 0'])
+
+    def test_restart(self):
+        self.frame()
+        a, _ = self.open()
+        self.s.command(a, 'restart')
+        self.assertEqual(self.restarts, [])     # only from the page using the Mac
+        self.s.command(a, 'use')
+        self.s.command(a, 'restart')
+        self.assertEqual(self.restarts, [1])
+
+    def test_a_quiet_screen_still_says_something(self):
+        real = ms.QUIET_S
+        ms.QUIET_S = 0.05
+        self.addCleanup(setattr, ms, 'QUIET_S', real)
+        page, got = self.open()
+        self.assertTrue(self.heard(got, '.'))
+
+    def test_a_page_that_stops_reading_is_dropped(self):
+        def broken(data):
+            raise BrokenPipeError
+        page = self.s.open(broken)
+        time.sleep(0.1)
+        self.assertTrue(page.gone)
+        self.s.close(page)
+
+
+if __name__ == '__main__':
+    unittest.main()
