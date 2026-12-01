@@ -38,17 +38,26 @@
 # display says the emulator has drawn (the DAMAGE extension) and at no other
 # time, and checks now and then that the block still matches the window.
 #
-# That works while Mac OS is set to Thousands or Millions of colours, where
-# a pixel is its own colour. At 256 colours or fewer a pixel is a number in
-# a palette the reader can't see, so then, and wherever the memory can't be
-# found or read, the screen comes from the window instead: the rows round
-# the pointer at once while it's being moved, the whole screen at most every
-# 150 ms while drawing goes on, and once more when the Mac has been still.
+# At Thousands or Millions of colours a pixel in that block is its own
+# colour. At 256 colours or fewer (down to black and white) it's a number in
+# a palette, which is somewhere else in the emulator. The reader doesn't go
+# looking for that: it learns the palette by setting the block beside the
+# window, where each number's colour can be seen, and learns it again when a
+# number turns up that it hasn't met, or the check finds a colour has moved.
 #
-#   from the reader the first byte says which pixels follow:
-#     'F'  the window's: 4 bytes each, blue, green, red, one to skip
+# Wherever the memory can't be found or read, the screen comes from the
+# window instead: the rows round the pointer at once while it's being moved,
+# the whole screen at most every 150 ms while drawing goes on, and once more
+# when the Mac has been still. That way tears, so it's only the fallback.
+#
+#   from the reader the first byte says what follows:
+#     'F'  the window's pixels: 4 bytes each, blue, green, red, one to skip
 #     'G'  the Mac's at Thousands: 2 bytes each, big-endian 0RRRRRGGGGGBBBBB
 #     'H'  the Mac's at Millions: 4 bytes each, one to skip, red, green, blue
+#     '1' '2' '4' '8'  the Mac's at that many bits a pixel, first pixel in
+#          the top bits: numbers in the palette
+#     'P'  the palette for those: 256 colours, red, green, blue each (length
+#          768, and no header)
 #
 # The page opens a WebSocket at /screen.
 # To the page:
@@ -103,7 +112,8 @@ AFTER_INPUT_S = 0.25    # after the mouse or a key, the memory is read without w
 CHECK_S = 3             # how often the memory is checked against the window
 FIND_S = 5              # how often the memory is looked for when it wasn't found
 # What the reader's first byte says about the pixels: (bits, flags) for the page
-KINDS = {b'F': (32, 0), b'G': (16, 0), b'H': (32, 4)}
+KINDS = {b'F': (32, 0), b'G': (16, 0), b'H': (32, 4), b'1': (1, 0), b'2': (2, 0), b'4': (4, 0), b'8': (8, 0)}
+INDEXED = (b'8', b'4', b'2', b'1')
 QUIET_S = 2             # say "." when nothing has been sent for this long
 WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 MOST_TEXT = 128 * 1024  # of one message from a page
@@ -374,33 +384,95 @@ def emulator_pid(names=('BasiliskII', 'SheepShaver'), proc='/proc'):
     return None
 
 
-def anonymous_starts(maps_text):
-    """[(start, readable bytes from there)] for each piece of memory a
-    program has that it can read and that isn't a file. The emulator's
-    screen begins where one of these does. A block is listed in pieces when
-    parts of it are protected differently (the emulators do that to their
-    screen, to see what Mac OS changes), and it may sit right against other
-    blocks, so each piece is given with everything readable that follows it."""
-    pieces = []
+def anonymous_blocks(maps_text):
+    """[(start, size, where its pieces begin)] of the memory a program has
+    that it can read and that isn't a file, neighbouring pieces joined. (The system lists one
+    block in pieces where parts of it are protected differently, and two
+    blocks as one where they touch and are protected alike; the emulators do
+    the first to their screen, to see what Mac OS changes, so where the
+    screen begins can't be told from the list.)"""
+    blocks = []
     for line in maps_text.splitlines():
         parts = line.split()
         if len(parts) != 5 or 'r' not in parts[1]:      # a sixth part is a file's name, or [heap]
             continue
         lo, hi = (int(v, 16) for v in parts[0].split('-'))
-        pieces.append((lo, hi))
-    out, end = [], None
-    for lo, hi in reversed(pieces):     # from the top, carrying how far each run goes
-        end = hi if end is None or hi != run_start else end
-        run_start = lo
-        out.append((lo, end - lo))
-    return out[::-1]
+        if blocks and blocks[-1][0] + blocks[-1][1] == lo:
+            blocks[-1] = (blocks[-1][0], blocks[-1][1] + hi - lo, blocks[-1][2] + [lo])
+        else:
+            blocks.append((lo, hi - lo, [lo]))
+    return blocks
+
+
+def pixel_numbers(data, bits):
+    """One byte a pixel from pixels packed `bits` to a pixel, first pixel in
+    the top bits: a list of byte strings, the k-th holding every (8 / bits)-th
+    pixel starting from pixel k. Done whole strings at a time, since a
+    screen has a third of a million pixels."""
+    if bits == 8:
+        return [data]
+    mask = (1 << bits) - 1
+    return [data.translate(bytes((b >> (8 - bits * (k + 1))) & mask for b in range(256)))
+            for k in range(8 // bits)]
 
 
 class MacMemory:
-    """The Mac's screen where the emulator keeps it."""
+    """The Mac's screen where the emulator keeps it. With a palette (256
+    colours or fewer), `palette` is what's been learnt of it and `known` the
+    numbers it's been learnt for."""
 
     def __init__(self, fd, address, row, kind):
         self.fd, self.address, self.row, self.kind = fd, address, row, kind
+        self.bits = int(kind) if kind in INDEXED else 0
+        self.palette = bytearray(768)
+        self.known = set()
+
+    def learn(self, data, shot, shot_row, width):
+        """Learns the palette from a whole screen of memory (`data`) and the
+        window's pixels read at the same time: each number's colour is the
+        window's where that number first appears. True if anything changed."""
+        before = bytes(self.palette), set(self.known)
+        per = 8 // self.bits
+        if self.bits == 1:      # no need to look: a Mac's 0 is white and its 1 black
+            self.palette[:6] = b'\xff\xff\xff\x00\x00\x00'
+            self.known = {0, 1}
+            return before != (bytes(self.palette), self.known)
+        for k, numbers in enumerate(pixel_numbers(data, self.bits)):
+            for n in range(1 << self.bits):
+                if n in self.known:
+                    continue
+                at = numbers.find(n)
+                if at < 0:
+                    continue
+                pixel = at * per + k if self.bits < 8 else at
+                y, x = divmod(pixel, self.row * per)
+                if x >= width:
+                    continue        # in a row's spare bytes, past the screen's edge
+                spot = y * shot_row + x * 4
+                self.palette[n * 3:n * 3 + 3] = bytes((shot[spot + 2], shot[spot + 1], shot[spot]))
+                self.known.add(n)
+        return before != (bytes(self.palette), self.known)
+
+    def numbers_in(self, data):
+        """The palette numbers used in some rows."""
+        if self.bits == 8:
+            return set(data)
+        used = set()
+        for numbers in pixel_numbers(data, self.bits):
+            used |= set(numbers)
+        return used
+
+    def colours(self, data, width):
+        """Rows of memory as window pixels would be (blue, green, red, 0),
+        for checking against the window."""
+        per = 8 // self.bits
+        strands = pixel_numbers(data, self.bits)
+        out = bytearray()
+        for i in range(len(data) * per):
+            n = strands[i % per][i // per]
+            if i % (self.row * per) < width:
+                out += bytes((self.palette[n * 3 + 2], self.palette[n * 3 + 1], self.palette[n * 3], 0))
+        return bytes(out)
 
     def read(self, y, count):
         """`count` rows from row y, or None when they can't be read (the
@@ -418,49 +490,181 @@ class MacMemory:
             pass
 
 
-def find_mac_memory(display, pid=None, proc='/proc'):
+def rows_differ(memory, y, pixels, width):
+    """How many of a row's pixels differ between the memory and the window's
+    `pixels` for that row, or None if the memory can't be read. Near enough
+    counts as the same where there's a palette: the window's colours aren't
+    exact at those depths."""
+    mine = memory.read(y, 1)
+    if mine is None:
+        return None
+    if memory.bits:
+        mine = memory.colours(mine, width)
+        return sum(1 for i in range(0, width * 4, 4)
+                   if any(abs(mine[i + c] - pixels[i + c]) > 40 for c in range(3)))
+    size = memory.row // width
+    theirs = mac_pixels(memory.kind, pixels[:width * 4])
+    if memory.kind == b'H':     # near enough, and not the byte that isn't a colour
+        return sum(1 for i in range(0, width * 4, 4)
+                   if any(abs(mine[i + c] - theirs[i + c]) > 8 for c in (1, 2, 3)))
+    return sum(1 for i in range(0, width * size, size) if mine[i:i + size] != theirs[i:i + size])
+
+
+def close_enough(memory, shot, row, width, height):
+    """Whether three rows of the memory are the window's, but for a few
+    pixels the Mac may have drawn between the two being read."""
+    for y in (height // 5, height // 2, height * 4 // 5):
+        wrong = rows_differ(memory, y, shot[y * row:(y + 1) * row], width)
+        if wrong is None or wrong > width // 16:
+            return False
+    return True
+
+
+def find_mac_memory(display, pid=None, proc='/proc', thorough=True):
     """Looks in the emulator's memory for the screen its window shows.
     Returns a MacMemory, or None: no emulator, its memory isn't ours to
     read, the screen is too plain to recognise just now, or Mac OS is at
     256 colours or fewer."""
+    before = display.grab()
     got = display.grab()
     pid = pid or emulator_pid(proc=proc)
-    if got is None or pid is None:
+    if got is None or before is None or pid is None:
         return None
     row, shot = got
     width, height = display.size
-    if width < STRETCH or height < 8:
+    if width < STRETCH or height < 8 or len(before[1]) != len(shot):
         return None
-    # The most colourful stretch of the window: the likeliest to be found once only
-    best = (0, 0, 0)
+    # A stretch of the window to look for: one that didn't change between two reads
+    # of the window (a screen saver's fish won't be where they were by the time the
+    # memory is read), and the busiest of those, by its colours and then by how
+    # often they change along it. In black and white there are only ever two
+    # colours, so there it's all in the changes. Colours are taken to the nearest
+    # eighth: at 256 colours or fewer the window's aren't exact on a Pi
+    best = (0, 0, 0, 0)
     for y in range(height // 16, height, max(1, height // 40)):
         for x in range(0, width - STRETCH + 1, STRETCH):
             at = y * row + x * 4
-            n = len({shot[at + i:at + i + 3] for i in range(0, STRETCH * 4, 4)})
-            if n > best[0]:
-                best = (n, x, y)
-    n, x, y = best
-    if n < 4:
-        return None
+            if shot[at:at + STRETCH * 4] != before[1][at:at + STRETCH * 4]:
+                continue
+            pixels = [bytes(c >> 5 for c in shot[at + i:at + i + 3]) for i in range(0, STRETCH * 4, 4)]
+            n = len(set(pixels))
+            if n >= 2:
+                changes = sum(a != b for a, b in zip(pixels, pixels[1:]))
+                if (n, changes) > best[:2]:
+                    best = (n, changes, x, y)
+    n, changes, x, y = best
+    if n < 2 or changes < 6:
+        return None     # too plain a screen to recognise, or all of it moving: looked for again in a while
     stretch = shot[y * row + x * 4:y * row + (x + STRETCH) * 4]
     try:
         with open(f'{proc}/{pid}/maps') as f:
-            starts = anonymous_starts(f.read())
+            blocks = anonymous_blocks(f.read())
         fd = os.open(f'{proc}/{pid}/mem', os.O_RDONLY)
     except OSError:
         return None
-    for kind, size in ((b'G', 2), (b'H', 4)):
-        need = width * height * size
-        needle = mac_pixels(kind, stretch)
-        for lo, length in starts:
-            if length < need:
-                continue
-            try:    # where that stretch would be, if the screen began here
-                there = os.pread(fd, len(needle), lo + (y * width + x) * size)
+    def coarse(pixels):
+        """Colours to the nearest eighth: at 256 colours or fewer the window's
+        aren't exact (white comes out as several near-whites on a Pi)."""
+        return [bytes(c >> 5 for c in pixels[i:i + 3]) for i in range(0, len(pixels), 4)]
+    colours = coarse(stretch)
+
+    def spread(data, bits):
+        strands = pixel_numbers(data, bits)
+        per = 8 // bits
+        return [strands[i % per][i // per] for i in range(len(data) * per)]
+
+    def agree(numbers, pixels, pairs, both_ways):
+        """Whether memory's numbers and the window's colours go together: the
+        same number always the same colour and, along the stretch, each
+        colour one number. Over whole rows two numbers may look alike, and
+        a few pixels may differ: the Mac can be drawing (a screen saver)
+        between the window being read and the memory."""
+        wrong = 0
+        for n, colour in zip(numbers, pixels):
+            if pairs.setdefault(n, colour) != colour or (both_ways and pairs.setdefault(colour, n) != n):
+                wrong += 1
+                if both_ways or wrong > len(pixels) // 16:
+                    return False
+        return True
+
+    def as_numbers(address, bits, there):
+        """A screen kept as numbers in a palette can't be searched for, but
+        where it is, numbers and colours agree, along the stretch and on
+        three whole rows besides."""
+        pairs = {}
+        numbers = spread(there, bits)
+        # (Its numbers, not its bytes: a black-and-white desktop's pattern is the same byte over and over)
+        if len(set(numbers)) < 2 or not agree(numbers, colours, pairs, True):
+            return False
+        pairs = {n: c for n, c in pairs.items() if isinstance(n, int)}
+        row_bytes = width * bits // 8
+        for other in (height // 5, height // 2, height * 4 // 5):
+            try:
+                line = os.pread(fd, row_bytes, address + other * row_bytes)
+            except OSError:
+                return False
+            seen = coarse(shot[other * row:other * row + width * 4])
+            if len(line) != row_bytes or not agree(spread(line, bits), seen, pairs, False):
+                return False
+        return True
+
+    # What to look for where a screen of each kind would have that stretch, if it began
+    # at the address being tried: (kind, bytes a row, how far in, how many bytes, the bytes)
+    tries = [(kind, width * size, (y * width + x) * size, STRETCH * size, mac_pixels(kind, stretch))
+             for kind, size in ((b'G', 2), (b'H', 4))]
+    tries += [(kind, width * int(kind) // 8, (y * width + x) * int(kind) // 8, STRETCH * int(kind) // 8, None)
+              for kind in INDEXED]
+    reach = max(off + n for _, _, off, n, _ in tries)
+
+    def screen_at(address, data, start, room):
+        """The screen, if it begins at `address`: data[start:] is the memory from there."""
+        for kind, row_bytes, off, n, needle in tries:
+            if row_bytes * height > room:
+                continue        # no room for a screen of this kind from here
+            there = data[start + off:start + off + n]
+            if needle is not None:
+                # At Millions the byte to skip is whatever Mac OS left there, and the window's
+                # colours are a shade or two out on a Pi (which Thousands is too coarse to see)
+                if there == needle or (kind == b'H' and len(there) == n and all(
+                        abs(a - b) <= 8 for c in (1, 2, 3) for a, b in zip(there[c::4], needle[c::4]))):
+                    memory = MacMemory(fd, address, row_bytes, kind)
+                    if close_enough(memory, shot, row, width, height):
+                        return memory
+            elif len(there) == n and there.strip(there[:1] if there[:1] in (b'\x00', b'\xff') else b''):
+                # (not all zeros or all ones, which is most of memory: worth a look)
+                if as_numbers(address, int(kind), there):
+                    memory = MacMemory(fd, address, row_bytes, kind)
+                    whole = memory.read(0, height)
+                    if whole is not None:
+                        memory.learn(whole, shot, row, width)
+                        return memory
+        return None
+
+    # First where the system lists a piece of memory beginning: the screen is nearly
+    # always at one, and that's a handful of places
+    for lo, length, pieces in blocks:
+        for address in pieces:
+            try:
+                data = os.pread(fd, reach, address)
             except OSError:
                 continue
-            if there == needle:
-                return MacMemory(fd, lo, width * size, kind)
+            found = screen_at(address, data, 0, lo + length - address)
+            if found is not None:
+                return found
+    if thorough:
+        # Then everywhere. The emulators take their screen's memory from the system in
+        # whole pages, so it begins on one: a few megabytes at a time, each page in them
+        page, chunk = 4096, 4 << 20
+        for lo, length, pieces in blocks:
+            for at in range(lo, lo + length, chunk):
+                try:
+                    data = os.pread(fd, min(chunk + reach, lo + length - at), at)
+                except OSError:
+                    continue
+                for start in range(0, min(chunk, len(data) - reach + 1), page):
+                    found = screen_at(at + start, data, start, lo + length - at - start)
+                    if found is not None:
+                        return found
     os.close(fd)
     return None
 
@@ -479,6 +683,7 @@ class Reading:
         self.pointer_was = None
         self.memory = None      # a MacMemory, while the screen is read from there
         self.strikes = 0
+        self.palette_news = False   # the palette has been learnt or relearnt: the pages need it
 
     @property
     def kind(self):
@@ -491,6 +696,16 @@ class Reading:
             self.memory.close()
         self.memory, self.strikes = memory, 0
         self.frame = None
+        self.palette_news = memory is not None and memory.bits > 0
+
+    def relearn(self, data=None):
+        """Sets the memory beside the window again to learn the palette."""
+        got = self.display.grab()
+        if data is None:
+            data = self.memory.read(0, self.display.size[1])
+        if got is not None and data is not None and self.memory.learn(data, got[1], got[0], self.display.size[0]):
+            self.palette_news = True
+            self.frame = None       # every row is a different colour now
 
     def everything(self):
         width, height = self.display.size
@@ -501,6 +716,13 @@ class Reading:
             else:
                 row = self.memory.row
                 runs = changed_runs(self.frame if row == self.row else None, data, row, height)
+                if self.memory.bits and runs:
+                    # A number the palette hasn't a colour for yet? Look at the window for it
+                    fresh = b''.join(data[y * row:(y + n) * row] for y, n in runs)
+                    if not self.memory.numbers_in(fresh) <= self.memory.known:
+                        self.relearn(data)
+                        if self.frame is None:
+                            runs = [(0, height)]
                 self.frame, self.row = bytearray(data), row
                 return runs
         got = self.display.grab()
@@ -512,15 +734,19 @@ class Reading:
         return runs
 
     def memory_still_right(self):
-        """Compares a few rows of the memory with the window. Three wrong
-        in a row (one can be the Mac drawing between the two reads) and the
-        memory isn't the screen any more."""
-        height = self.display.size[1]
+        """Compares a few rows of the memory with the window, but for a few
+        pixels the Mac may have drawn between the two reads. Three wrong in
+        a row and the memory isn't the screen any more."""
+        width, height = self.display.size
         for y in (height // 5, height // 2, height * 4 // 5):
             got = self.display.rows(y, 1)
-            mine = self.memory.read(y, 1)
-            if got is None or mine is None or mac_pixels(self.memory.kind, got[1]) != mine:
+            wrong = None if got is None else rows_differ(self.memory, y, got[1], width)
+            if wrong is None or wrong > width // 16:
                 self.strikes += 1
+                if self.memory.bits and self.strikes < 3:
+                    # Perhaps Mac OS changed its palette: forget it and learn it again
+                    self.memory.known.clear()
+                    self.relearn()
                 return self.strikes < 3
         self.strikes = 0
         return True
@@ -601,6 +827,9 @@ def reader_main(display=None, fd_in=0, fd_out=1, clock=time.monotonic, find=None
         pass
 
     def send(runs):
+        if reading.palette_news and reading.memory is not None:
+            reading.palette_news = False
+            write(b'P' + struct.pack('<I', 768) + bytes(reading.memory.palette))
         if runs:
             width, height = display.size
             for part in frame_parts(width, height, reading.row, runs, reading.frame, reading.kind):
@@ -664,15 +893,28 @@ def reader_main(display=None, fd_in=0, fd_out=1, clock=time.monotonic, find=None
         if reading.memory is None and told is not None and now >= find_at:
             # (Without telling when the Mac draws there's no good moment to read memory)
             find_at = now + FIND_S
-            found = find(display)
+            # Only where the system lists a piece of memory beginning, which is quick. (Looking
+            # through all of the emulator's memory takes a Pi Zero 2 W over ten seconds, and
+            # the pages would wait for it.) A miss is tried again in a few seconds.
+            found = find(display, thorough=False)
             if found is not None:
                 reading.attach(found)
                 full, check_at = True, clock() + CHECK_S
-        elif reading.memory is not None and not drew and now >= check_at:
+        elif reading.memory is not None and now >= check_at:
             check_at = now + CHECK_S
-            if not reading.memory_still_right():
-                reading.attach(None)
-                full, find_at = True, now + FIND_S
+            right = reading.memory_still_right()
+            if reading.strikes:
+                # It didn't match. Mac OS set to another number of colours puts the screen
+                # in memory another way: look again before giving the memory up
+                found = find(display, thorough=False)
+                if found is not None:
+                    reading.attach(found)
+                    full = True
+                elif not right:
+                    reading.attach(None)
+                    full, find_at = True, now + FIND_S
+                else:
+                    check_at = now + 1      # not sure yet: look again soon
         if display.drew():
             drew = fresh = True
         try:
@@ -771,6 +1013,7 @@ class Page:
         self.texts = []                 # things to say to it
         self.sent_at = 0.0
         self.gone = False
+        self.palette_no = -1            # which palette it has
 
 
 class Screen:
@@ -788,6 +1031,8 @@ class Screen:
         self.reader = None
         self.width = self.height = self.row = 0
         self.kind = b'F'                # what the pixels are: see KINDS
+        self.palette = bytes(768)       # for a screen kept as numbers
+        self.palette_no = 0             # counts its changes, so each page gets each one once
         self.frame = None               # the screen as last read, a bytearray
         self.held = set()               # USB key codes the user's page has down
         self.button_down = False
@@ -846,15 +1091,32 @@ class Screen:
         try:
             while True:
                 kind = bytes(exactly(1))
-                if kind not in KINDS:
+                if kind not in KINDS and kind != b'P':
                     break
                 body = exactly(struct.unpack('<I', exactly(4))[0])
-                self.take(body, kind)
+                if kind == b'P':
+                    self.take_palette(bytes(body))
+                else:
+                    self.take(body, kind)
         except (EOFError, OSError, ValueError, struct.error):
             pass
         with self.lock:
             if self.reader is reader:       # it died by itself: start it again when next wanted
                 self.reader = None
+
+    def take_palette(self, palette):
+        """The palette for a screen kept as numbers; every page needs it
+        before its next rows."""
+        if len(palette) != 768:
+            return
+        with self.lock:
+            self.palette, self.palette_no = palette, self.palette_no + 1
+            pages = list(self.pages)
+            rows = set(range(self.height))
+        for page in pages:      # and every row, since the same numbers are other colours now
+            with page.wake:
+                page.dirty |= rows
+                page.wake.notify()
 
     def take(self, body, kind=b'F'):
         """What the reader read: the rows that changed go into the frame, and
@@ -880,13 +1142,20 @@ class Screen:
                 page.wake.notify()
 
     # --- to a page -----------------------------------------------------------
-    def message(self, rows):
+    def message(self, rows, page=None):
         """The screen's rows `rows` as the page takes them, or None when
-        there's no screen yet."""
+        there's no screen yet. For a screen kept as numbers the palette goes
+        too, when `page` hasn't had this one."""
         with self.lock:
             if self.frame is None:
                 return None
             row = self.row
+            bits, flags = KINDS[self.kind]
+            palette = b''
+            if bits <= 8 and (page is None or page.palette_no != self.palette_no):
+                flags, palette = flags | 1, self.palette
+                if page is not None:
+                    page.palette_no = self.palette_no
             ordered = sorted(y for y in rows if y < self.height)
             runs = []
             for y in ordered:
@@ -897,7 +1166,7 @@ class Screen:
             # Packed as it's gathered, so the rows are never copied; the fastest
             # setting, which the Pi can keep up with
             packer = zlib.compressobj(1)
-            head = struct.pack('<BB4H', *KINDS[self.kind], self.width, self.height, row, len(runs))
+            head = struct.pack('<BB4H', bits, flags, self.width, self.height, row, len(runs)) + palette
             head += b''.join(struct.pack('<2H', y, n) for y, n in runs)
             out = [b'\x01', packer.compress(head)]
             view = memoryview(self.frame)
@@ -930,7 +1199,7 @@ class Screen:
                     page.send(ws_frame(text.encode()))
                     page.sent_at = self.clock()
                 if rows:
-                    message = self.message(rows)
+                    message = self.message(rows, page)
                     if message:
                         page.send(ws_frame(message, binary=True))
                         page.sent_at = self.clock()
