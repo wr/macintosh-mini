@@ -67,15 +67,28 @@ class FakeDisplay:
         self.there = True
         self.screens = [picture()]
         self.did = []
+        self.read = []
 
     def find(self):
         self.window = 1 if self.there else None
         return self.there
 
     def grab(self):
+        """Each whole read sees the next screen in the list, as a display
+        that can't say when it's drawn in."""
         if len(self.screens) > 1:
             return ROW, self.screens.pop(0)
         return ROW, self.screens[0]
+
+    def rows(self, y, count):
+        self.read.append((y, count))
+        return ROW, self.screens[0][y * ROW:(y + count) * ROW]
+
+    def fileno(self):
+        return None
+
+    def drew(self):
+        return True
 
     def pointer(self, x, y):
         self.did.append(('m', x, y))
@@ -153,6 +166,106 @@ class Reader(unittest.TestCase):
         d = FakeDisplay()
         d.there = False
         self.assertEqual(self.run_reader(d, []), [])
+
+
+class Looking(unittest.TestCase):
+    """Reading: the rows round the pointer, and the whole read."""
+
+    H = 64
+
+    def tall(self, *rows_set):
+        data = bytearray(ROW * self.H)
+        for y in rows_set:
+            data[y * ROW:(y + 1) * ROW] = bytes([y % 250 + 1]) * ROW
+        return bytes(data)
+
+    def setUp(self):
+        self.d = FakeDisplay()
+        self.d.size = (W, self.H)
+        self.d.screens = [self.tall()]
+        self.d.grab = lambda: (ROW, self.d.screens[0])
+        self.r = ms.Reading(self.d)
+        self.assertEqual(self.r.everything(), [(0, self.H)])
+        self.d.read.clear()
+
+    def test_merge_runs(self):
+        self.assertEqual(ms.merge_runs([(10, 2), (0, 3), (3, 1), (11, 5), (30, 1)]), [(0, 4), (10, 6), (30, 1)])
+
+    def test_without_a_pointer_theres_nothing_to_read_round(self):
+        self.assertEqual(self.r.near_pointer(), [])
+        self.assertEqual(self.d.read, [])
+
+    def test_the_rows_round_the_pointer(self):
+        self.d.screens = [self.tall(42, 10)]
+        self.r.pointer = (3, 40)
+        self.assertEqual(self.r.near_pointer(), [(42, 1)])      # row 10 is out of its reach
+        self.assertEqual(self.d.read, [(40 - ms.POINTER_ABOVE, ms.POINTER_ABOVE + ms.POINTER_BELOW)])
+        self.assertEqual(bytes(self.r.frame), self.tall(42))    # so the frame doesn't have it yet
+
+    def test_where_the_pointer_was_is_read_once_more(self):
+        self.d.screens = [self.tall(42)]
+        self.r.pointer = (3, 40)
+        self.r.near_pointer()
+        self.d.screens = [self.tall()]      # the old pointer rubbed out
+        self.r.pointer = (3, 4)
+        self.d.read.clear()
+        self.assertEqual(self.r.near_pointer(), [(42, 1)])
+        self.assertEqual(self.d.read, [(0, 4 + ms.POINTER_BELOW), (32, 32)])
+        self.d.read.clear()
+        self.r.near_pointer()
+        self.assertEqual(self.d.read, [(0, 4 + ms.POINTER_BELOW)])
+
+    def test_the_whole_read_finds_the_rest(self):
+        self.d.screens = [self.tall(60)]
+        self.r.pointer = (3, 4)
+        self.assertEqual(self.r.near_pointer(), [])
+        self.assertEqual(self.r.everything(), [(60, 1)])
+
+    def test_a_window_that_has_gone(self):
+        self.d.rows = lambda y, count: None
+        self.r.pointer = (3, 4)
+        self.assertIsNone(self.r.near_pointer())
+
+
+class WaitingForTheMac(unittest.TestCase):
+    """The reader with a display that says when the emulator has drawn."""
+
+    def test_reads_when_the_mac_draws_then_everything_once_it_is_still(self):
+        d = FakeDisplay()
+        told_r, told_w = os.pipe()
+        d.fileno = lambda: told_r
+        drawn = []
+
+        def drew():
+            try:
+                os.set_blocking(told_r, False)
+                drawn.append(os.read(told_r, 64))
+                return True
+            except BlockingIOError:
+                return False
+        d.drew = drew
+        d.grab = lambda: (ROW, d.screens[0])
+        to_r, to_w = os.pipe()
+        from_r, from_w = os.pipe()
+        t = threading.Thread(target=ms.reader_main, args=(d, to_r, from_w), daemon=True)
+        t.start()
+        os.write(to_w, b'rate 30\n')
+        time.sleep(0.3)                 # the whole screen has gone out, and it's still
+        reads_at_rest = len(d.read)
+        time.sleep(0.3)
+        self.assertEqual(len(d.read), reads_at_rest)        # nothing drawn, nothing read
+        d.screens = [picture(3)]
+        os.write(told_w, b'x')
+        time.sleep(ms.WHOLE_EVERY_S + ms.SETTLE_S + 0.4)
+        os.close(to_w)
+        t.join(2)
+        os.close(from_w)
+        out = os.read(from_r, 65536)
+        whole = b'F' + struct.pack('<I', 8 + 4 + ROW * H)
+        one_row = b'F' + struct.pack('<I', 8 + 4 + ROW) + struct.pack('<4H2H', W, H, ROW, 1, 3, 1)
+        self.assertTrue(out.startswith(whole))
+        self.assertEqual(out.count(one_row), 1)             # read once, though it was looked at again when still
+        self.assertEqual(len(drawn), 1)
 
 
 class WebSocket(unittest.TestCase):
@@ -303,7 +416,7 @@ class Sharing(unittest.TestCase):
         self.s.command(a, 'm 3 4')
         self.assertNotIn('m 3 4', self.lines())
         self.s.command(a, 'use')
-        self.assertIn('rate 15', self.lines())
+        self.assertIn(f'rate {ms.USING_FPS}', self.lines())
         self.s.command(a, 'm 3 4')
         self.s.command(a, 'b 1')
         self.s.command(b, 'm 1 1')

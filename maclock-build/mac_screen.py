@@ -29,9 +29,17 @@
 #                         rows' pixels, 4 bytes each (blue, green, red, -).
 #                         Little-endian. Only the rows that changed.
 #
-# Reading costs about 45 ms a time on a Pi Zero 2 W, nearly all of it the
-# display server's: a quarter of one core at 5 a second, half of one at 15,
-# and nothing at all while no page is open.
+# Reading the whole screen costs about 45 ms on a Pi Zero 2 W, nearly all of
+# it the display server's; the rows round the pointer cost about 10. The
+# display says when the emulator has drawn (the DAMAGE extension) but not
+# where: the emulator redraws its whole window, and each separate read costs
+# half a millisecond before its first pixel, so hunting for the change in
+# many small reads is no cheaper than reading it all. So: each time the
+# emulator draws while the pointer is being moved, the rows round the pointer
+# are read at once, which is what makes the pointer keep up; the whole screen
+# is read a few times a second while drawing goes on, and once more when the
+# Mac has been still for a moment. Nothing drawn, nothing read; no page
+# open, nothing at all.
 #
 # The page opens a WebSocket at /screen.
 # To the page:
@@ -72,8 +80,13 @@ import time
 import zlib
 
 MAX_PAGES = 4
-USING_FPS = 15
+USING_FPS = 60          # the most; the emulator draws less often than this, and that's what paces it
 WATCHING_FPS = 4
+POINTER_ABOVE = 8       # the rows read round the pointer: Mac OS draws its 16 below and
+POINTER_BELOW = 24      # right of where it points, and a little is spare
+POINTER_S = 1.5         # how long after it last moved the pointer is still followed
+WHOLE_EVERY_S = 0.15    # while the Mac keeps drawing, the whole screen is read this often
+SETTLE_S = 0.12         # still for this long, the whole screen is read to be sure
 QUIET_S = 2             # say "." when nothing has been sent for this long
 WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 MOST_TEXT = 128 * 1024  # of one message from a page
@@ -151,6 +164,9 @@ def _xlib():
     T.XTestFakeMotionEvent.argtypes = [C.c_void_p, C.c_int, C.c_int, C.c_int, C.c_ulong]
     T.XTestFakeButtonEvent.argtypes = [C.c_void_p, C.c_uint, C.c_int, C.c_ulong]
     T.XTestFakeKeyEvent.argtypes = [C.c_void_p, C.c_uint, C.c_int, C.c_ulong]
+    X.XPending.argtypes = [C.c_void_p]
+    X.XNextEvent.argtypes = [C.c_void_p, C.c_void_p]
+    X.XConnectionNumber.argtypes = [C.c_void_p]
     # A window that has gone (the Mac restarting) is an error to answer, not to die of
     handler = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p)(lambda display, error: 0)
     X.XSetErrorHandler(handler)
@@ -169,6 +185,8 @@ class Display:
         self.d = None
         self.window = None
         self.size = (0, 0)
+        self.damage = None      # the DAMAGE library, where the display has it
+        self.event = 0
 
     def find(self):
         """Looks for the emulator's window. True when there's one."""
@@ -192,14 +210,53 @@ class Display:
                     self.window, self.size = kids[i], (a.width, a.height)
         if n.value:
             X.XFree(kids)
+        if self.window is not None:
+            self._watch()
         return self.window is not None
 
-    def grab(self):
-        """(bytes a row, the window's pixels), or None when it has gone."""
+    def _watch(self):
+        """Asks to be told when the window is drawn in. Without the DAMAGE
+        extension there's no telling, and drew() always says yes."""
+        C = self.C
+        self.damage = None
+        try:
+            import ctypes.util
+            D = C.CDLL(ctypes.util.find_library('Xdamage') or 'libXdamage.so.1')
+            event, error = C.c_int(), C.c_int()
+            if not D.XDamageQueryExtension(self.d, C.byref(event), C.byref(error)):
+                return
+            D.XDamageCreate.restype = C.c_ulong
+            D.XDamageCreate.argtypes = [C.c_void_p, C.c_ulong, C.c_int]
+            D.XDamageCreate(self.d, self.window, 0)     # every time, not only the first
+            self.X.XFlush(self.d)
+            self.damage, self.event = D, event.value
+        except (OSError, AttributeError):
+            pass
+
+    def fileno(self):
+        """What to wait on for drew() to have something to say, or None."""
+        return self.X.XConnectionNumber(self.d) if self.d and self.damage else None
+
+    def drew(self):
+        """Whether the emulator has drawn in its window since last asked."""
+        if not self.damage:
+            return True
+        C, X = self.C, self.X
+        drawn = False
+        event = C.create_string_buffer(256)
+        while X.XPending(self.d):
+            X.XNextEvent(self.d, event)
+            if C.cast(event, C.POINTER(C.c_int))[0] == self.event:
+                drawn = True
+        return drawn
+
+    def rows(self, y, count):
+        """(bytes a row, the pixels of `count` whole rows from row y), or
+        None when the window has gone."""
         C, X = self.C, self.X
         if self.window is None:
             return None
-        img = X.XGetImage(self.d, self.window, 0, 0, self.size[0], self.size[1], C.c_ulong(-1).value, 2)
+        img = X.XGetImage(self.d, self.window, 0, y, self.size[0], count, C.c_ulong(-1).value, 2)
         if not img:
             self.window = None
             return None
@@ -209,6 +266,10 @@ class Display:
         row = i.bytes_per_line
         C.CFUNCTYPE(C.c_int, C.POINTER(self.XImage))(i.destroy_image)(img)
         return (row, data) if ok else None
+
+    def grab(self):
+        """(bytes a row, the window's pixels), or None when it has gone."""
+        return self.rows(0, self.size[1])
 
     def pointer(self, x, y):
         if self.d:
@@ -260,10 +321,87 @@ def frame_message(width, height, row, runs, data):
     return b''.join(frame_parts(width, height, row, runs, data))
 
 
+class Reading:
+    """The screen as the reader last saw it, and its looks at the display
+    for what has changed since. Each returns the runs of rows that changed
+    ([(first row, rows)]), or None when the window has gone."""
+
+    def __init__(self, display):
+        self.display = display
+        self.frame = None       # a bytearray, once the whole screen has been read
+        self.row = 0
+        self.pointer = None     # where the page's pointer is, and was before
+        self.pointer_was = None
+
+    def everything(self):
+        got = self.display.grab()
+        if got is None:
+            return None
+        row, data = got
+        width, height = self.display.size
+        runs = changed_runs(self.frame if row == self.row else None, data, row, height)
+        self.frame, self.row = bytearray(data), row
+        return runs
+
+    def _band(self, y, count):
+        """Reads `count` rows from y into the frame; the runs that changed."""
+        height = self.display.size[1]
+        if y < 0:
+            y, count = 0, count + y
+        count = min(count, height - y)
+        if count <= 0:
+            return []
+        got = self.display.rows(y, count)
+        if got is None:
+            return None
+        row, data = got
+        if row != self.row:
+            return self.everything()
+        at = y * row
+        old = bytes(self.frame[at:at + count * row])
+        runs = [(y + first, n) for first, n in changed_runs(old, data, row, count)]
+        self.frame[at:at + count * row] = data
+        return runs
+
+    def near_pointer(self):
+        """Reads the rows round where the pointer is, and where it was."""
+        if self.frame is None:
+            return self.everything()
+        bands = merge_runs([(spot[1] - POINTER_ABOVE, POINTER_ABOVE + POINTER_BELOW)
+                            for spot in (self.pointer_was, self.pointer) if spot is not None])
+        self.pointer_was = self.pointer
+        runs = []
+        for y, count in bands:
+            got = self._band(y, count)
+            if got is None:
+                return None
+            runs += got
+        return merge_runs(runs)
+
+
+def merge_runs(runs):
+    """Runs in order, joined where they touch or overlap."""
+    out = []
+    for y, n in sorted(runs):
+        if out and y <= out[-1][0] + out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], y + n - out[-1][0]))
+        else:
+            out.append((y, n))
+    return out
+
+
 def reader_main(display=None, fd_in=0, fd_out=1, clock=time.monotonic):
     """Reads the screen and takes the mouse and keys until its input closes."""
     display = display or Display()
-    rate, prev, buf, due, looked = WATCHING_FPS, None, b'', 0.0, -10.0
+    reading = Reading(display)
+    rate, buf = WATCHING_FPS, b''
+    looked = -10.0          # when the window was last looked for
+    whole = -10.0           # when the whole screen was last read
+    moved = -10.0           # when the page's pointer last moved
+    drew = False            # the emulator has drawn since the whole screen was last read
+    fresh = False           # ...and since the pointer's rows were
+    settle = None           # when to read everything, if it stays still
+    full = True             # a page wants the whole screen
 
     def write(data):
         data = memoryview(data)
@@ -276,10 +414,32 @@ def reader_main(display=None, fd_in=0, fd_out=1, clock=time.monotonic):
     except (ImportError, AttributeError, OSError):
         pass
 
+    def send(runs):
+        if runs:
+            width, height = display.size
+            for part in frame_parts(width, height, reading.row, runs, reading.frame):
+                write(part)
+
     while True:
         now = clock()
-        ready, _, _ = select.select([fd_in], [], [], max(0.0, due - now))
-        if ready:
+        watch = [fd_in]
+        every = max(WHOLE_EVERY_S, 1 / rate)
+        if display.window is None:
+            wait = max(0.0, looked + 1 - now)
+        else:
+            told = display.fileno()
+            if told is not None:
+                watch.append(told)
+            if full:
+                wait = 0.0
+            elif drew or told is None:
+                wait = max(0.0, whole + every - now)
+            elif settle is not None:
+                wait = max(0.0, settle - now)
+            else:
+                wait = 2.0
+        ready, _, _ = select.select(watch, [], [], wait)
+        if fd_in in ready:
             more = os.read(fd_in, 4096)
             if not more:
                 return
@@ -289,19 +449,20 @@ def reader_main(display=None, fd_in=0, fd_out=1, clock=time.monotonic):
                 words = line.decode('ascii', 'replace').split()
                 try:
                     if words[0] == 'rate':
-                        rate = max(1, min(30, int(words[1])))
+                        rate = max(1, min(60, int(words[1])))
                     elif words[0] == 'full':
-                        prev = None
+                        full = True
                     elif words[0] == 'm':
-                        display.pointer(int(words[1]), int(words[2]))
+                        reading.pointer = (int(words[1]), int(words[2]))
+                        moved = clock()
+                        display.pointer(*reading.pointer)
                     elif words[0] == 'b':
                         display.button(words[1] == '1')
                     elif words[0] == 'k':
                         display.key(int(words[1]), words[2] == '1')
                 except (IndexError, ValueError):
                     pass
-            continue
-        due = clock() + 1 / rate
+        now = clock()
         if display.window is None:
             # No window: the Mac is starting, or off. Look once a second
             if now - looked < 1:
@@ -309,20 +470,44 @@ def reader_main(display=None, fd_in=0, fd_out=1, clock=time.monotonic):
             looked = now
             if not display.find():
                 continue
-            prev = None
-        got = display.grab()
-        if got is None:
-            continue
-        row, data = got
-        width, height = display.size
-        runs = changed_runs(prev, data, row, height)
-        if runs:
-            try:
-                for part in frame_parts(width, height, row, runs, data):
-                    write(part)
-            except OSError:
-                return
-        prev = data
+            reading.frame, full, drew, fresh, settle = None, True, False, False, None
+        told = display.fileno()
+        if display.drew():
+            drew = fresh = True
+        try:
+            if full or reading.frame is None:
+                reading.frame = None            # a page wants it all
+                runs = reading.everything()
+                full, settle, whole = False, None, clock()
+            elif told is None:
+                # No telling when the Mac draws: all of it, as often as the pages want
+                if now - whole < 1 / rate:
+                    continue
+                runs = reading.everything()
+                whole = clock()
+            elif drew and now - whole >= every:
+                runs = reading.everything()
+                whole, settle = clock(), clock() + SETTLE_S
+            elif fresh and now - moved < POINTER_S:
+                runs = reading.near_pointer()   # the rest waits its turn; drew stays set for it
+                fresh = False
+                settle = clock() + SETTLE_S
+                if runs is None:
+                    continue
+                send(runs)
+                # Draws that came while that was read are for the next time round
+                continue
+            elif not drew and settle is not None and now >= settle:
+                runs = reading.everything()
+                settle, whole = None, clock()
+            else:
+                continue
+            drew = fresh = False
+            if runs is None:
+                continue        # the window went: it's looked for again
+            send(runs)
+        except OSError:
+            return
 
 
 # --- WebSocket, as much of it as the page needs -------------------------------------

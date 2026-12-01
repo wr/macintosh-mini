@@ -2,7 +2,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* The Mac's screen beside the windows: the Macintosh Mini ESP32's main/web_screen.css,
    without the Disks window's rules and the alerts, which are in web_disks.css here.
-   Keep the two builds' rules alike. */
+   Keep the two builds' rules alike. The Pi's own is the last rule: a dot for the
+   browser's pointer while the Mac is in use. */
 /* The page once the Mac runs: the Mac's screen in a platinum case beside the
    Settings and Disks windows (stacked on a narrow screen), on top of web_style.css */
 #desk{display:flex;gap:24px;align-items:flex-start;justify-content:center}
@@ -64,3 +65,7 @@ dialog.about::backdrop{background:rgba(30,30,50,.25)}
 .signal{display:inline-flex;align-items:flex-end;gap:2px;height:10px;margin-right:-1px}
 .signal i{width:3px;border-radius:1px;background:var(--accent)}
 .signal i.off{background:#cfcfd6}
+/* The Mac draws its own pointer, a tenth of a second behind the hand on a Pi. The ESP32's page
+   hides the browser's pointer; here a small dot stays, so pointing is felt at once and the
+   Mac's arrow follows it */
+#mac.using #scr{cursor:url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAsAAAALCAYAAACprHcmAAAALUlEQVR42mNgoABE/UcCID5RCvFpiEKShGOsGrApxKKB1opJcjOpoUFyOBMEAN/XqJRXR4xrAAAAAElFTkSuQmCC") 5 5,crosshair}
