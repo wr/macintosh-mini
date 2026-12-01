@@ -46,6 +46,11 @@
 #                       playing. Only for a speaker that hisses or burbles when
 #                       idle (rev 2026.09 boards and earlier); rev 2026.11 pops
 #                       (default: prompt, off; an update keeps what's installed)
+#   --web-page | --no-web-page
+#                       the Mac's web page on your network: its screen, settings
+#                       and disks in a browser. Wi-Fi setup from a phone works
+#                       either way (default: prompt, on; an update keeps what's
+#                       installed, and asks if nothing was ever chosen)
 #   --branch <name>     fetch the helper files from a branch other than main
 #   --hotspot-setup     prepare this Mac for someone else, who sets up Wi-Fi from
 #                       a phone instead of a network saved on the card. Installs
@@ -66,7 +71,7 @@ set -euo pipefail
 
 REPO_BRANCH="main"   # --branch: test an unmerged branch on a real Pi
 REPO_RAW="https://raw.githubusercontent.com/wr/macintosh-mini/$REPO_BRANCH"
-VERSION="1.13.0"
+VERSION="1.14.0"
 
 # SheepShaver paths (DISK_IMAGE is auto-discovered or set via --disk)
 DISK_IMAGE=""
@@ -615,6 +620,7 @@ NIGHT_LEVEL=""     # how dim, 0-100; 0 turns the screen off ("" = prompt or keep
 TIMEZONE=""        # Area/City to set; the night schedule needs a real one
 NIGHT_CONF=/etc/default/brightness-control
 AUDIO_GATE=""      # speaker auto-mute: "" = prompt (an update keeps the installed choice), 1 = on, 0 = off
+WEB_PAGE=""        # the Mac's web page: "" = prompt (an update keeps the installed choice, and asks if there is none), 1 = on, 0 = off
 HOTSPOT_SETUP=0   # 1 = --hotspot-setup: prepare the Mac for phone setup
 GET_DISK=0         # 1 = --get-disk: download our disk without asking
 SKIP_PI_CHECK=0    # 1 = --skip-pi-check: run on something that isn't a Pi
@@ -648,6 +654,8 @@ while [[ $# -gt 0 ]]; do
     --timezone)      TIMEZONE=$2; shift 2 ;;
     --auto-mute)     AUDIO_GATE=1; shift ;;
     --no-auto-mute)  AUDIO_GATE=0; shift ;;
+    --web-page)      WEB_PAGE=1; shift ;;
+    --no-web-page)   WEB_PAGE=0; shift ;;
     --hotspot-setup) HOTSPOT_SETUP=1; shift ;;
     --branch)        REPO_BRANCH=$2; REPO_RAW="https://raw.githubusercontent.com/wr/macintosh-mini/$REPO_BRANCH"; shift 2 ;;
     --debug)         DEBUG=1; shift ;;
@@ -713,6 +721,9 @@ INSTALLED_EMULATOR=$(state_get EMULATOR)
 INSTALLED_PERF=$(state_get PERF)
 INSTALLED_BLUETOOTH=$(state_get BLUETOOTH)
 INSTALLED_AUDIO_GATE=$(state_get AUDIO_GATE)
+# Empty on installs before 1.14.0: 1.13.0 gave every Mac the web page without
+# asking, so the update asks rather than keep or drop it unasked.
+INSTALLED_WEB_PAGE=$(state_get WEB_PAGE)
 # 1.10.0 put the audio gate on every Mac with the Maclock hardware and recorded
 # nothing, so go by whether it's switched on.
 [[ -z $INSTALLED_AUDIO_GATE ]] && systemctl is-enabled --quiet audio-gate.service 2>/dev/null \
@@ -1158,12 +1169,33 @@ pick_audio_gate() {
   esac
 }
 
+# The Mac's web page: its screen, settings and disks, for anyone on the owner's
+# network (mac-setup.service, once setup is over). The owner's choice, never
+# assumed: asked on a new install and on the first update from a version that
+# didn't ask. The Wi-Fi and ROM setup pages are there either way.
+# Sets WEB_PAGE; $1 = the current choice (0 or 1; anything else = none yet).
+pick_web_page() {
+  local cur=Yes pick
+  [[ ${1:-} == 0 ]] && cur=No
+  pick=$(wt_menu "Web page" \
+    "Enable remote configuration web page?
+Edit settings and even control your emulated Mac remotely, from your computer on Wi-Fi." \
+    "$cur" 2 \
+    "Yes" "" \
+    "No"  "") || return 1
+  case "$pick" in
+    Yes) WEB_PAGE=1 ;;
+    No)  WEB_PAGE=0 ;;
+  esac
+}
+
 # The settings editor. $1 = the emulator's prefs, or "" on a hardware-only
 # install; $2 = 1 for Basilisk II. Select edits the highlighted setting; Back
 # returns to the previous menu. Emulator settings change in place at once;
-# Night dimming and Speaker auto-mute take effect when the install runs.
+# Night dimming, Speaker auto-mute and Web page take effect when the install
+# runs.
 configure_existing() {
-  local prefs=$1 isb=$2 cur_disk cur_depth cur_chime cur_color cur_modelid cur_model cur_atalk cur_gate pick
+  local prefs=$1 isb=$2 cur_disk cur_depth cur_chime cur_color cur_modelid cur_model cur_atalk cur_gate cur_web pick
   local rows=()
   while true; do
     rows=()
@@ -1198,6 +1230,12 @@ configure_existing() {
       cur_gate=Off; [[ ${AUDIO_GATE:-${INSTALLED_AUDIO_GATE:-0}} == 1 ]] && cur_gate=On
       rows+=("Speaker auto-mute:" "$cur_gate")
     fi
+    if [[ -n $prefs ]]; then
+      case "${WEB_PAGE:-$INSTALLED_WEB_PAGE}" in
+        1) cur_web=On ;; 0) cur_web=Off ;; *) cur_web="Not chosen yet" ;;
+      esac
+      rows+=("Web page:" "$cur_web")
+    fi
     pick=$(whiptail --backtitle "macintosh-mini" --title "Settings" \
         --ok-button "Select" --cancel-button "Back" --menu "" \
         $(( ${#rows[@]} / 2 + 9 )) 72 $(( ${#rows[@]} / 2 )) \
@@ -1211,6 +1249,8 @@ configure_existing() {
       "Night dimming:") pick_night                     || true ;;
       "Speaker auto-mute:")
         pick_audio_gate "${AUDIO_GATE:-${INSTALLED_AUDIO_GATE:-0}}" || true ;;
+      "Web page:")
+        pick_web_page "${WEB_PAGE:-$INSTALLED_WEB_PAGE}" || true ;;
     esac
   done
 }
@@ -1289,6 +1329,18 @@ if [[ $INSTALL_MACLOCK -eq 1 && $UPDATE_MODE != quick ]]; then
 fi
 # An update keeps what this Mac has; anything else not asked above stays off.
 [[ -z $AUDIO_GATE ]] && AUDIO_GATE=${INSTALLED_AUDIO_GATE:-0}
+
+# The web page comes with an emulator. An update keeps the owner's choice, and
+# asks when there isn't one: the Mac was last set up by a version that didn't
+# ask. Anything else asks, with what the Mac has (or Yes) preselected.
+if [[ $INSTALL_SHEEPSHAVER -eq 1 || $INSTALL_BASILISK -eq 1 ]]; then
+  [[ -z $WEB_PAGE && $UPDATE_MODE == quick ]] && WEB_PAGE=$INSTALLED_WEB_PAGE
+  if [[ -z $WEB_PAGE ]]; then
+    pick_web_page "$INSTALLED_WEB_PAGE" || die "Cancelled"
+  fi
+else
+  WEB_PAGE=${WEB_PAGE:-$INSTALLED_WEB_PAGE}   # hardware only: nothing to ask about
+fi
 
 
 # An emulator binary needs (re)building when it is missing or was built against
@@ -2311,7 +2363,9 @@ fi
 # which is installed just below, with a Disks window that edits the `disk`
 # lines of the emulator's prefs (maclock-build/mac_disks.py) and the Mac's
 # screen, read from the emulator's window while a page is open
-# (maclock-build/mac_screen.py). See maclock-build/mac_setup.py.
+# (maclock-build/mac_screen.py). That web page is the owner's choice
+# (pick_web_page): with WEB=0 the service serves the setup pages only.
+# See maclock-build/mac_setup.py.
 if [[ $INSTALL_SHEEPSHAVER -eq 1 || $INSTALL_BASILISK -eq 1 ]]; then
   install_mac_setup() {
     local f tmp emulator=basilisk prefs="$HOME/.basilisk_ii_prefs"
@@ -2350,7 +2404,7 @@ fi
 exec python3 /usr/local/lib/mac-setup/mac_setup.py "$@"
 WRAPPER
     sudo chmod 755 /usr/local/bin/mac-setup
-    printf 'USER=%s\nHOME=%s\nEMULATOR=%s\nPREFS=%s\n' "$USER" "$HOME" "$emulator" "$prefs" \
+    printf 'USER=%s\nHOME=%s\nEMULATOR=%s\nPREFS=%s\nWEB=%s\n' "$USER" "$HOME" "$emulator" "$prefs" "$WEB_PAGE" \
       | sudo tee /etc/mac-setup.conf >/dev/null
     # On the hotspot every name points at the Mac, so phones' "is there
     # internet?" checks land on the setup page and they pop it up.
@@ -2366,7 +2420,11 @@ WRAPPER
     # restart, not start: on an update the old service is still running
     sudo systemctl restart mac-setup.service
   }
-  run "Installing Wi-Fi setup (hotspot + setup page)" install_mac_setup
+  if [[ $WEB_PAGE -eq 1 ]]; then
+    run "Installing Wi-Fi setup and the Mac's web page" install_mac_setup
+  else
+    run "Installing Wi-Fi setup (web page: off)" install_mac_setup
+  fi
 fi
 
 # --- Mac OS status and settings ---------------------------------------------
@@ -2404,8 +2462,8 @@ record_install() {
   [[ $INSTALL_BASILISK -eq 1 ]] && emulator=basilisk
   [[ $INSTALL_SHEEPSHAVER -eq 1 ]] && emulator=sheepshaver
   [[ $INSTALL_MACLOCK -eq 1 ]] && maclock=1
-  printf 'VERSION=%s\nMACLOCK=%s\nEMULATOR=%s\nPERF=%s\nBLUETOOTH=%s\nAUDIO_GATE=%s\n' \
-    "$VERSION" "$maclock" "$emulator" "${PERF:-0}" "$BLUETOOTH" "$AUDIO_GATE" \
+  printf 'VERSION=%s\nMACLOCK=%s\nEMULATOR=%s\nPERF=%s\nBLUETOOTH=%s\nAUDIO_GATE=%s\nWEB_PAGE=%s\n' \
+    "$VERSION" "$maclock" "$emulator" "${PERF:-0}" "$BLUETOOTH" "$AUDIO_GATE" "$WEB_PAGE" \
     | sudo tee "$INSTALL_STATE" >/dev/null
 }
 run "Recording the install" record_install

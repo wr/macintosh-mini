@@ -12,7 +12,8 @@
 # shows what to do next (mac_setup_screen.py), drawn from status.json.
 #
 # Once the Mac is running, the same web server shows its Settings page
-# (mac_settings.py) to anyone on the owner's network.
+# (mac_settings.py) to anyone on the owner's network, unless the owner turned
+# the web page off in the installer (WEB=0 in /etc/mac-setup.conf).
 #
 #   mac-setup serve     the service (root, mac-setup.service)
 #   mac-setup needed    exit 0 if the launcher should show the setup screen
@@ -68,6 +69,7 @@ class Config:
     home: str
     emulator: str   # basilisk | sheepshaver
     prefs: str
+    web: bool = True    # the Mac's web page, once it's set up (setup's own pages are always there)
 
 
 @dataclass
@@ -85,7 +87,9 @@ def load_config(path=CONF):
         if '=' in line and not line.lstrip().startswith('#'):
             k, v = line.split('=', 1)
             values[k.strip()] = v.strip()
-    return Config(values['USER'], values['HOME'], values['EMULATOR'], values['PREFS'])
+    # Installs before 1.14.0 wrote no WEB line, and had the page
+    return Config(values['USER'], values['HOME'], values['EMULATOR'], values['PREFS'],
+                  web=values.get('WEB', '1') != '0')
 
 
 def serial_suffix(path=SERIAL):
@@ -863,15 +867,18 @@ def serve():
     RUN_DIR.mkdir(parents=True, exist_ok=True)
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     controller = Controller(load_config(), NM(), System())
-    controller.settings = mac_settings.Settings(controller.config, controller.system)
-    controller.disks = mac_disks.Disks(controller.config, controller.system,
-                                       STATE_DIR / 'disks.json')
-    controller.screen = mac_screen.Screen(lambda: controller.system.screen_reader(controller.config),
-                                          controller.system.restart_tty1)
+    disks = mac_disks.Disks(controller.config, controller.system, STATE_DIR / 'disks.json')
+    # The owner chooses in the installer whether the Mac has a web page. Without
+    # one, nothing is served once setup is over (Controller.serving).
+    if controller.config.web:
+        controller.settings = mac_settings.Settings(controller.config, controller.system)
+        controller.disks = disks
+        controller.screen = mac_screen.Screen(lambda: controller.system.screen_reader(controller.config),
+                                              controller.system.restart_tty1)
     controller.system.pause_emulator(False)     # in case a copy was cut short by a restart of this
     try:
-        controller.disks.settle()       # deletes the disks that were waiting for a restart
-        controller.disks.sweep()        # and what an upload cut short left behind
+        disks.settle()       # deletes the disks that were waiting for a restart
+        disks.sweep()        # and what an upload cut short left behind
     except Exception as e:
         print(f'mac-setup: disks: {_describe(e)}', file=sys.stderr, flush=True)
     web = WebServer(controller, mac_setup_web.make_server)

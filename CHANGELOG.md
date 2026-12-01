@@ -3,6 +3,10 @@
 Notable changes to the macintosh-mini installer (`setup.sh`). Re-running on an
 existing Pi shows the entries added since the installed version.
 
+## [1.14.0] - 2026-12-01
+- Your Mac's web page is now your choice: the installer asks whether you want it, and this update asks once. Setting up Wi-Fi from a phone works either way.
+- To change it later, run the installer and pick Edit settings, then Web page.
+
 ## [1.13.0] - 2026-11-30
 - Your Mac has a web page: on your home Wi-Fi, open its name followed by `.local` (or its address) in a browser. It shows the Mac's screen, which you can use with your mouse and keyboard once you click it, and its settings: name, startup chime, time zone and night dimming.
 - The Settings page has a Disks window: add a disk image by uploading it or pasting a link, pick which disk your Mac starts up from, download a copy of one, or delete one.
