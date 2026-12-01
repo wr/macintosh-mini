@@ -21,11 +21,11 @@
 
 ## What is it?
 
-A [Maclock](https://www.aliexpress.us/w/wholesale-maclock.html) is a cheap alarm clock built into a shockingly accurate miniature Macintosh shell. This project guts one and rebuilds it around a Raspberry Pi Zero running a 68k or PowerPC emulator, so the tiny Mac actually boots System 7, plays the startup chime, and runs vintage software. Buttons, brightness, sound, Wi-Fi, Bluetooth, and battery all work.
+A [Maclock](https://www.aliexpress.us/w/wholesale-maclock.html) is a cheap alarm clock built into a shockingly accurate miniature Macintosh shell. This project guts one and rebuilds it around a Raspberry Pi Zero running a 68k or PowerPC emulator, so the tiny Mac actually boots System 7 or 8, plays the startup chime, and runs vintage software. Buttons, brightness, sound, Wi-Fi, Bluetooth, and battery all work.
 
 ## Step 1: Build or buy one
 
-The [build guide](https://wells.ee/projects/macintosh-mini/?ref=gh-macintosh-mini), on my site, covers everything from opening the clock to the first boot: parts, assembly, software, and troubleshooting.
+The [build guide](https://wells.ee/projects/macintosh-mini/?ref=gh-macintosh-mini) covers everything from opening the clock to the first boot: parts, assembly, software, and troubleshooting.
 
 You can [buy a DIY kit or a finished build](https://shop.wells.ee/products/macintosh-mini/?ref=gh-macintosh-mini) from my maker shop. Faster than shipping from China, and your purchase supports the continued development of this project.
 
