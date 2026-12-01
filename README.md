@@ -1,8 +1,4 @@
-<h1 align="center"><img width="50" alt="happy macs" align="center" src="https://github.com/user-attachments/assets/cb2fd525-ec2b-48ac-8d7f-acda3212f89b" /> Macintosh Mini</h1>
-
-<p align="center">
-  <strong>Turn a Maclock alarm clock into a working Mac with a Raspberry Pi</strong>
-</p>
+<h1 align="center">Macintosh Mini: turn a Maclock into a working vintage Mac</h1>
 
 <p align="center">
   <a href="https://wells.ee/projects/macintosh-mini/?ref=gh-macintosh-mini">Build guide</a> ⬪
@@ -21,11 +17,11 @@
 
 ## What is it?
 
-A [Maclock](https://www.aliexpress.us/w/wholesale-maclock.html) is a cheap alarm clock built into a shockingly accurate miniature Macintosh shell. This project guts one and rebuilds it around a Raspberry Pi Zero running a 68k or PowerPC emulator, so the tiny Mac actually boots System 7, plays the startup chime, and runs vintage software. Buttons, brightness, sound, Wi-Fi, Bluetooth, and battery all work.
+A [Maclock](https://www.aliexpress.us/w/wholesale-maclock.html) is a cheap alarm clock built into a shockingly accurate miniature Macintosh shell. This Maclock mod guts one and rebuilds it around a Raspberry Pi Zero running a 68k or PowerPC emulator, so the tiny Mac actually boots System 7 or 8, plays the startup chime, and runs vintage software. Buttons, brightness, sound, Wi-Fi, Bluetooth, and battery all work. If you were looking for the Maclock Raspberry Pi hack, this is it.
 
 ## Step 1: Build or buy one
 
-The [build guide](https://wells.ee/projects/macintosh-mini/?ref=gh-macintosh-mini), on my site, covers everything from opening the clock to the first boot: parts, assembly, software, and troubleshooting.
+The [build guide](https://wells.ee/projects/macintosh-mini/?ref=gh-macintosh-mini) covers everything from opening the clock to the first boot: parts, assembly, software, and troubleshooting.
 
 You can [buy a DIY kit or a finished build](https://shop.wells.ee/products/macintosh-mini/?ref=gh-macintosh-mini) from my maker shop. Faster than shipping from China, and your purchase supports the continued development of this project.
 
@@ -66,11 +62,7 @@ _Optional:_ If you want to skip the automatic script and install everything your
 
 ## Getting help
 
-Open a [GitHub issue](https://github.com/wr/macintosh-mini/issues) — I'm happy to help, and very responsive!
-
-## Credits
-
-Startup chimes and crash sounds are mirrored from D. Schaub's Apple Sounds collection at <https://froods.ca/~dschaub/sound.html>. All sounds are © Apple, Inc.
+Ask in the help forum on [Wells Workshop on Discord](https://discord.gg/gACNgfyB7k), where other builders can help too. Found a bug or want a feature? Open a [GitHub issue](https://github.com/wr/macintosh-mini/issues).
 
 ## Donate
 
@@ -84,5 +76,3 @@ Copyright © 2026 Wells Riley.
 - **Hardware** (the boards, the bezel and the USB port jig): [CERN-OHL-S-2.0](./LICENSES/CERN-OHL-S-2.0.txt)
 - **Software** ([`setup.sh`](./setup.sh) and [`maclock-build/`](./maclock-build/)): [GPL-3.0-or-later](./LICENSES/GPL-3.0-or-later.txt)
 - **Everything else** (docs, drawings, photos): [CC BY-SA 4.0](./LICENSES/CC-BY-SA-4.0.txt)
-
-The [Mac chimes](./emulators/chimes/) are Apple's and the display overlay is Waveshare's; neither is covered. [`REUSE.toml`](./REUSE.toml) maps every file.

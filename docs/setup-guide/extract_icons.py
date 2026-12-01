@@ -6,7 +6,8 @@
 # extract_icons.py
 #
 # Copies the Finder icons of the apps the guide lists out of our Mac OS 8.1
-# disk image (disk-image/ in this repo) into icons/, at 4x so they print sharp.
+# disk image (disk-image/ in github.com/wr/maclock-software) into icons/, at 4x so
+# they print sharp.
 # An app with no icon of its own gets the generic application icon, as the
 # Finder shows it.
 #

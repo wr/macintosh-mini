@@ -1,5 +1,3 @@
-<img height="120" alt="Macintosh Mini PCB" src="https://github.com/user-attachments/assets/03bcea85-d32f-4c79-91d4-0dbffdf8b3bf" />
-
 # Macintosh Mini breakout PCB
 
 KiCad 10 project for the board behind the Mac-shaped clock's screen. It holds the clock's front-panel parts (rotary encoder, two pushbuttons, speaker, power switch and battery harness) and links them to the computer through an 8-pin header. The same board serves the Raspberry Pi and ESP32-P4 builds. It also carries the PAM8302A speaker amplifier, a 5 V supply for the computer, a low-battery cutoff, an input chip that reads the dial and buttons, and a battery gauge (see [Design notes](#design-notes)).
