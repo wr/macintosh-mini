@@ -34,6 +34,9 @@ set -euo pipefail
 UPSTREAM_URL="https://github.com/kanjitalk755/macemu"
 WATCHED_PATHS=(BasiliskII)
 ISSUE_TITLE="Basilisk II: new upstream changes since the installer's pinned version"
+# What the issue was called while the installer also built SheepShaver. An open
+# issue with this name is still ours, and gets the new name when it's updated.
+OLD_ISSUE_TITLE="Basilisk II and SheepShaver: new upstream changes since the installer's pinned version"
 MAX_LISTED=50
 REPO="${GITHUB_REPOSITORY:-wr/macintosh-mini}"
 
@@ -106,7 +109,7 @@ render_body() {
   echo
   echo "[Compare the pin with upstream's $branch]($UPSTREAM_URL/compare/$pin...$head)"
   echo
-  echo "**What to do:** nothing changes for anyone until \`MACEMU_COMMIT\` in \`setup.sh\` is moved, and moving it makes every Mac recompile both emulators on its next update. So this is only a heads-up. Pick a new pin when one of these changes is worth that."
+  echo "**What to do:** nothing changes for anyone until \`MACEMU_COMMIT\` in \`setup.sh\` is moved, and moving it makes every Mac recompile the emulator on its next update. So this is only a heads-up. Pick a new pin when one of these changes is worth that."
   echo
   echo "<sub>Kept up to date by the \"Watch upstream emulators\" workflow (\`.github/workflows/watch-macemu-upstream.yml\`), once a week. It edits this issue when the list changes and closes it when the pin has caught up.</sub>"
 }
@@ -119,10 +122,11 @@ summary() {
   return 0
 }
 
-# The number of the open issue with our title, or nothing.
+# The number of the open issue with our title (or its old one), or nothing.
 find_open_issue() {
   gh issue list --repo "$REPO" --state open --limit 200 --json number,title |
-    jq -r --arg title "$ISSUE_TITLE" 'map(select(.title == $title)) | first | .number // empty'
+    jq -r --arg title "$ISSUE_TITLE" --arg old "$OLD_ISSUE_TITLE" \
+      'map(select(.title == $title or .title == $old)) | first | .number // empty'
 }
 
 issue=""
@@ -147,12 +151,14 @@ if [[ $relevant -gt 0 ]]; then
     fi
   else
     # Bodies compared through $(...) so a trailing newline can't make them differ.
-    if [[ $(gh issue view "$issue" --repo "$REPO" --json body --jq .body) == "$(cat "$body_file")" ]]; then
+    current=$(gh issue view "$issue" --repo "$REPO" --json title,body)
+    if [[ $(jq -r .title <<<"$current") == "$ISSUE_TITLE" &&
+          $(jq -r .body <<<"$current") == "$(cat "$body_file")" ]]; then
       summary "Issue #$issue is already up to date."
     elif [[ $dry_run -eq 1 ]]; then
       summary "Dry run: would update issue #$issue."
     else
-      gh issue edit "$issue" --repo "$REPO" --body-file "$body_file" > /dev/null
+      gh issue edit "$issue" --repo "$REPO" --title "$ISSUE_TITLE" --body-file "$body_file" > /dev/null
       summary "Updated issue #$issue ($relevant new upstream commits)."
     fi
   fi

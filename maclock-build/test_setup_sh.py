@@ -714,6 +714,10 @@ class FrozenSheepShaver(unittest.TestCase):
         self.assertIn('if [[ $INSTALL_MACLOCK -eq 0 && $INSTALL_BASILISK -eq 0 && $FROZEN_SHEEPSHAVER -eq 0 ]]; then\n'
                       '  # Single-column menu', SETUP)
 
+    def test_maclock_on_its_own_keeps_it_too(self):
+        # --maclock is not an update, but the web page and mini-link still come along
+        self.assertEqual(self.detect('sheepshaver', maclock=1, flags='INSTALL_MACLOCK=1'), '0 1 0 1')
+
     def test_a_basilisk_mac_is_not_frozen(self):
         self.assertEqual(self.detect('basilisk', maclock=1), '1 1 1 0')
 

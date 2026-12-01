@@ -578,7 +578,8 @@ EOF
 INSTALL_MACLOCK=0
 INSTALL_BASILISK=0
 # 1 = this Mac already runs SheepShaver, which the installer stopped offering
-# in 1.14.0, and this run is an update. Its emulator, launcher and prefs are
+# in 1.14.0, and this run isn't replacing it with Basilisk II (an update, or
+# --maclock on its own). Its emulator, launcher and prefs are
 # left exactly as they are; the web page, mini-link and the Maclock hardware
 # still update. Set from the install record, never by a flag.
 FROZEN_SHEEPSHAVER=0
@@ -745,10 +746,13 @@ if [[ $INSTALL_MACLOCK -eq 0 && $INSTALL_BASILISK -eq 0 \
       && ( -n $INSTALLED_MACLOCK || -n $INSTALLED_EMULATOR ) ]]; then
   IS_UPDATE=1
   [[ $INSTALLED_MACLOCK == 1 ]] && INSTALL_MACLOCK=1
-  case "$INSTALLED_EMULATOR" in
-    basilisk)    INSTALL_BASILISK=1 ;;
-    sheepshaver) FROZEN_SHEEPSHAVER=1 ;;
-  esac
+  [[ $INSTALLED_EMULATOR == basilisk ]] && INSTALL_BASILISK=1
+fi
+# A Mac that runs SheepShaver keeps it, and keeps getting its web page and
+# mini-link, on every run that doesn't put Basilisk II in its place: an update,
+# or --maclock on its own.
+if [[ $INSTALLED_EMULATOR == sheepshaver && $INSTALL_BASILISK -eq 0 ]]; then
+  FROZEN_SHEEPSHAVER=1
 fi
 
 # --- Whiptail prompts ------------------------------------------------------
