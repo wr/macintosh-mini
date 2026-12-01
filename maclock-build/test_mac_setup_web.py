@@ -467,7 +467,7 @@ class DisksWindow(Server):
         self.start_disks()
         r, j = self.get_json()
         self.assertEqual(r.getheader('Content-Type'), 'application/json')
-        self.assertEqual([d['name'] for d in j['disks']], ['Macintosh HD', 'System 7', 'Games'])
+        self.assertEqual([d['name'] for d in j['disks']], ['Macintosh HD', 'System 7', 'Games', 'Spare'])
         self.assertEqual(j['job']['state'], 'idle')
 
     def test_upload_as_the_page_sends_it(self):
@@ -490,18 +490,24 @@ class DisksWindow(Server):
             'X-Disk-Name': 'x.dmg', 'X-Disk-Size': '17', 'X-Disk-Last': '1'})
         self.assertIn('Mac OS X', body)
 
-    def test_restart_from_a_disk_and_delete(self):
+    def test_mount_delete_and_restart_from_a_disk(self):
         self.start_disks()
-        r, j = self.post_json('/disks/delete', {'file': 'Games.dsk'})
-        self.assertEqual(j, {})
-        self.assertTrue(self.get_json()[1]['disks'][2]['marked'])
+
+        def disk(name):
+            return next(d for d in self.get_json()[1]['disks'] if d['name'] == name)
+        self.assertEqual(self.post_json('/disks/mount', {'file': 'Spare.img', 'on': '1'})[1], {})
+        self.assertEqual((disk('Spare')['mounted'], disk('Spare')['pending']), (True, True))
+        self.post_json('/disks/mount', {'file': 'Spare.img', 'on': '0'})
+        self.assertFalse(disk('Spare')['mounted'])
+        self.assertEqual(self.post_json('/disks/delete', {'file': 'Games.dsk'})[1], {})
+        self.assertTrue(disk('Games')['marked'])
         self.post_json('/disks/delete', {'file': 'Games.dsk', 'undo': '1'})
-        self.assertFalse(self.get_json()[1]['disks'][2]['marked'])
+        self.assertEqual((disk('Games')['marked'], disk('Games')['mounted']), (False, True))
         self.post_json('/disks/delete', {'file': 'Games.dsk'})
         r, j = self.post_json('/disks/restart', {'file': 'System 7.hda'})
         self.assertEqual(j, {})
         self.assertEqual(self.sys.calls, ['restart'])
-        self.assertEqual([d['name'] for d in self.get_json()[1]['disks']], ['System 7', 'Macintosh HD'])
+        self.assertEqual([d['name'] for d in self.get_json()[1]['disks']], ['System 7', 'Macintosh HD', 'Spare'])
 
     def test_errors_come_back_for_the_page(self):
         self.start_disks()
@@ -531,7 +537,7 @@ class DisksWindow(Server):
 
     def test_only_the_minis_own_page(self):
         self.start_disks()
-        for path in ('/disks/restart', '/disks/delete', '/disks/link', '/disks/upload'):
+        for path in ('/disks/restart', '/disks/delete', '/disks/mount', '/disks/link', '/disks/upload'):
             r, _ = self.post_form(path, {'file': 'Games.dsk'}, host=self.H,
                                   headers={'Origin': 'http://evil.example'})
             self.assertEqual(r.status, 403, path)

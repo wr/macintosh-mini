@@ -27,8 +27,12 @@
 # dropped. A .zip is kept until it's all in, then its first disk is taken.
 # It's written to NAME.part and gets its name once it's complete.
 #
-# A disk to delete is only marked until the Mac restarts from the window,
-# since Mac OS keeps it open until then; one restart does any number.
+# Besides the Mac's disks the window lists the other disk images in the home
+# folder, which Mount adds to the prefs and Unmount takes out again. The
+# emulator reads its prefs when it starts, so every change waits for the
+# Mac's next restart, and the window says so. A disk to delete is taken off
+# the list at once and deleted after that restart, since Mac OS keeps it
+# open until then; one restart does any number.
 # ####################################
 
 import json
@@ -358,6 +362,7 @@ class Disks:
         self.expect = 0                 # bytes of the upload taken so far, as sent
         self.inflated = 0               # ...and unpacked
         self.last_piece = 0.0
+        self.paused = False             # the Mac, for a copy
 
     # --- the owner's files -------------------------------------------------
     def owner(self):
@@ -440,60 +445,132 @@ class Disks:
     def _full(self, written):
         return written if written.startswith('/') else os.path.join(self.home, written)
 
-    # --- marks -----------------------------------------------------------------
-    def marks(self):
-        """{file: size} of the disks to delete at the next restart. The size
-        is kept so a different disk put there under the same name stays."""
+    # --- what's waiting for a restart ----------------------------------------
+    # The emulator reads its prefs when it starts, so a change to the Mac's
+    # disks shows on the Mac at its next restart. The state file keeps, for
+    # each disk changed since: when ("at", seconds since the Pi started), and
+    # for one to delete, its size (a different disk put there under the same
+    # name stays) and where its line was, for Undo Delete. "boot" tells a
+    # change made before the Pi was last turned off, which any start applied.
+    def _state(self):
         try:
             with open(self.marks_file) as f:
-                marks = json.load(f)
-            return {k: v for k, v in marks.items() if isinstance(k, str) and isinstance(v, int)}
-        except (OSError, ValueError, AttributeError):
-            return {}
+                state = json.load(f)
+            ok = (isinstance(state, dict) and isinstance(state.get('delete'), dict)
+                  and isinstance(state.get('changed'), dict)
+                  and all(isinstance(v, (int, float)) for v in state['changed'].values())
+                  and all(isinstance(v, dict) and isinstance(v.get('size'), int)
+                          and isinstance(v.get('at'), (int, float)) for v in state['delete'].values()))
+            if ok:
+                return state
+        except (OSError, ValueError):
+            pass
+        return {'boot': self.system.boot_id(), 'delete': {}, 'changed': {}}
 
-    def _save_marks(self, marks):
+    def _save_state(self, state):
         tmp = self.marks_file + '.new'
         with open(tmp, 'w') as f:
-            json.dump(marks, f)
+            json.dump(state, f)
         os.replace(tmp, self.marks_file)
 
+    def _applied(self, state, at, started):
+        """Whether the Mac has restarted since a change made at `at`."""
+        return state.get('boot') != self.system.boot_id() or started is None or started > at
+
+    def _changed(self, state, file):
+        state['boot'] = self.system.boot_id()
+        state['changed'][file] = self.system.uptime()
+
+    def settle(self):
+        """Forgets the changes a restart has applied, and deletes the disks
+        that were waiting for one. Returns the state."""
+        state = self._state()
+        started = self.system.emulator_started()
+        before = json.dumps(state, sort_keys=True)
+        state['changed'] = {f: at for f, at in state['changed'].items()
+                            if not self._applied(state, at, started)}
+        for file, mark in list(state['delete'].items()):
+            if self._applied(state, mark['at'], started):
+                self._unlink(file, mark['size'])
+                del state['delete'][file]
+        if not state['changed'] and not state['delete']:
+            state['boot'] = self.system.boot_id()
+        if json.dumps(state, sort_keys=True) != before:
+            self._save_state(state)
+        return state
+
+    def _unlink(self, file, size):
+        """Deletes a disk in the home folder, if it's still the one meant."""
+        path = os.path.join(self.home, file)
+        f = self.open_disk(path)
+        if f is None:
+            return
+        with f:
+            same = os.fstat(f.fileno()).st_size == size
+        if same and not any(self._full(w) == path for w in disk_lines(self._prefs_text())):
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
     # --- the list --------------------------------------------------------------
-    def entries(self):
-        """The disks the window looks after, in the prefs' order: dicts with
-        written (the path as the prefs has it), path, and what the page
-        shows."""
-        marks = self.marks()
+    def _entry(self, path, state):
+        f = self.open_disk(path)
+        if f is None:
+            return None
+        with f:
+            size = os.fstat(f.fileno()).st_size
+            info = volume_info(f)
+        file = os.path.basename(path)
+        mark = state['delete'].get(file)
+        return {'path': path, 'file': file, 'name': (info and info[0]) or os.path.splitext(file)[0],
+                'size': size, 'boots': bool(info and info[1]), 'ours': file.startswith(OURS_PREFIX),
+                'startup': False, 'mounted': False, 'written': None,
+                'marked': bool(mark and mark['size'] == size),
+                'pending': file in state['changed']}
+
+    def entries(self, state=None):
+        """The disks the window shows: the Mac's own, in the prefs' order
+        (mounted, with `written`, the path as the prefs has it), then the
+        other disk images in the home folder, by name."""
+        state = state or self._state()
         out, seen, first = [], set(), True
         for written in disk_lines(self._prefs_text()):
             startup, first = first, False
             path = self._full(written)
-            file = os.path.basename(path)
-            f = self.open_disk(path)
-            if f is None or file in seen:
+            if os.path.basename(path) in seen:
                 continue
-            with f:
-                size = os.fstat(f.fileno()).st_size
-                info = volume_info(f)
-            seen.add(file)
-            out.append({'written': written, 'path': path, 'file': file,
-                        'name': (info and info[0]) or os.path.splitext(file)[0],
-                        'size': size, 'boots': bool(info and info[1]),
-                        'ours': file.startswith(OURS_PREFIX), 'startup': startup,
-                        'marked': marks.get(file) == size})
+            d = self._entry(path, state)
+            if d is None:
+                continue
+            seen.add(d['file'])
+            d.update(written=written, mounted=True, startup=startup, marked=False)
+            out.append(d)
+        try:
+            names = sorted(os.listdir(self.home), key=str.lower)
+        except OSError:
+            names = []
+        for name in names:
+            if name in seen or name.startswith('.') or suffix(name) not in DISK_SUFFIXES:
+                continue
+            d = self._entry(os.path.join(self.home, name), state)
+            if d is not None:
+                out.append(d)
         return out
 
     def listing(self):
         """What /disks.json says."""
         with self.lock:
             self._forget_stale_upload()
-            shown = ('file', 'name', 'size', 'boots', 'ours', 'startup', 'marked')
+            state = self.settle()
+            shown = ('file', 'name', 'size', 'boots', 'ours', 'startup', 'mounted', 'pending', 'marked')
             return {'free': max(0, self.free() - SPARE), 'mac': self.system.emulator_running(),
-                    'disks': [{k: d[k] for k in shown} for d in self.entries()],
+                    'disks': [{k: d[k] for k in shown} for d in self.entries(state)],
                     # "Get Mac OS 8.1 again" isn't on the Pi: the installer fetches that disk
                     'ours': True, 'job': dict(self.job)}
 
-    def _find(self, file):
-        for d in self.entries():
+    def _find(self, file, state=None):
+        for d in self.entries(state):
             if d['file'] == file:
                 return d
         raise DiskError("That disk isn't on the Mini any more.")
@@ -520,8 +597,13 @@ class Disks:
 
     # --- adding ----------------------------------------------------------------
     def _add_to_prefs(self, file):
+        """A disk that has just come in becomes one of the Mac's."""
         text = self._prefs_text()
         self._write_prefs(with_disk_lines(text, disk_lines(text) + [os.path.join(self.home, file)]))
+        state = self._state()
+        if self.system.emulator_started() is not None:
+            self._changed(state, file)
+            self._save_state(state)
 
     def upload_piece(self, name, size, offset, done, deflated, last, data):
         """One piece of an upload, in order. Returns {'file': name} on the
@@ -617,55 +699,97 @@ class Disks:
             self.finish(False, "Couldn't download that link. Check it and try again.")
 
     # --- changing --------------------------------------------------------------
-    def mark(self, file, on):
-        with self.lock:
-            d = self._find(file)
-            marks = self.marks()
-            if on:
-                others = [x for x in self.entries() if x['file'] != file and x['boots'] and not x['marked']]
-                if d['boots'] and not others:
-                    raise DiskError("That's the only disk your Mac can start up from.")
-                marks[file] = d['size']
-            else:
-                marks.pop(file, None)
-            self._save_marks(marks)
+    def _set_lines(self, change):
+        """Rewrites the prefs' `disk` lines: change(list of paths as
+        written) returns the new list."""
+        text = self._prefs_text()
+        self._write_prefs(with_disk_lines(text, change(disk_lines(text))))
 
-    def delete_marked(self):
-        """Deletes the marked disks and takes them out of the prefs."""
+    def _last_startup(self, d, state):
+        """Whether the Mac would have nothing to start up from without d."""
+        return d['boots'] and not any(x['mounted'] and x['boots'] and x['file'] != d['file']
+                                      for x in self.entries(state))
+
+    def mount(self, file, on):
+        """Makes a disk in the home folder one of the Mac's, or not one any
+        more. Either way the Mac sees it at its next restart."""
         with self.lock:
-            gone = [d for d in self.entries() if d['marked']]
-            if gone:
-                written = {d['written'] for d in gone}
-                text = self._prefs_text()
-                self._write_prefs(with_disk_lines(text, [p for p in disk_lines(text) if p not in written]))
-                for d in gone:
-                    try:
-                        os.unlink(d['path'])
-                    except OSError:
-                        pass
-            if self.marks():
-                self._save_marks({})
+            state = self.settle()
+            d = self._find(file, state)
+            if on == d['mounted']:
+                return
+            if on:
+                if d['marked']:
+                    raise DiskError('That disk is being deleted. Undo Delete first.')
+                self._set_lines(lambda lines: lines + [d['path']])
+            else:
+                if self._last_startup(d, state):
+                    raise DiskError("That's the only disk your Mac can start up from.")
+                self._set_lines(lambda lines: [p for p in lines if p != d['written']])
+            self._changed(state, file)
+            self._save_state(state)
+
+    def mark(self, file, on):
+        """Delete, or Undo Delete. A disk the Mac may have open is taken off
+        the Mac's list and deleted once the Mac has restarted; one it can't
+        have open goes at once."""
+        with self.lock:
+            state = self.settle()
+            d = self._find(file, state)
+            if not on:
+                mark = state['delete'].pop(file, None)
+                if mark and mark.get('written') and not d['mounted']:
+                    at = mark.get('index', 1 << 30)
+                    self._set_lines(lambda lines: lines[:at] + [mark['written']] + lines[at:])
+                    if mark.get('was_pending'):
+                        self._changed(state, file)
+                    else:
+                        state['changed'].pop(file, None)
+                self._save_state(state)
+                return
+            if d['marked']:
+                return
+            if d['mounted'] and self._last_startup(d, state):
+                raise DiskError("That's the only disk your Mac can start up from.")
+            in_use = self.system.emulator_started() is not None and d['mounted'] != d['pending']
+            mark = {'size': d['size'], 'at': self.system.uptime()}
+            if d['mounted']:
+                lines = disk_lines(self._prefs_text())
+                mark.update(written=d['written'], index=lines.index(d['written']),
+                            was_pending=d['pending'])
+                self._set_lines(lambda lines: [p for p in lines if p != d['written']])
+            if not in_use:
+                state['changed'].pop(file, None)
+                self._save_state(state)
+                self._unlink(file, d['size'])
+                return
+            state['boot'] = self.system.boot_id()
+            state['delete'][file] = mark
+            state['changed'].pop(file, None)
+            self._save_state(state)
 
     def restart(self, file=''):
-        """Restarts the Mac: from `file` if given, and without the disks
-        marked to delete."""
+        """Restarts the Mac, from `file` if given. That applies everything
+        that was waiting: the disks marked to delete go now."""
         with self.lock:
             if self.job['state'] == 'running':
                 raise DiskError(BUSY)
+            state = self.settle()
             if file:
-                d = self._find(file)
-                if not d['boots'] or d['marked']:
+                d = self._find(file, state)
+                if not d['boots'] or not d['mounted']:
                     raise DiskError("Your Mac can't start up from that disk.")
-                text = self._prefs_text()
-                rest = [p for p in disk_lines(text) if p != d['written']]
-                self._write_prefs(with_disk_lines(text, [d['written']] + rest))
-            self.delete_marked()
+                self._set_lines(lambda lines: [d['written']] + [p for p in lines if p != d['written']])
+            for name, mark in state['delete'].items():
+                self._unlink(name, mark['size'])
+            self._save_state({'boot': self.system.boot_id(), 'delete': {}, 'changed': {}})
         self.system.restart_tty1()
 
     # --- sending a copy --------------------------------------------------------
     def copy_open(self, file):
-        """(file name, the disk open for reading). The Mac is paused until
-        copy_close(), so the copy is of one moment."""
+        """(file name, the disk open for reading). If the Mac may have it
+        open, the Mac is paused until copy_close(), so the copy is of one
+        moment."""
         with self.lock:
             d = self._find(file)
             f = self.open_disk(d['path'])
@@ -676,7 +800,9 @@ class Disks:
             except DiskError:
                 f.close()
                 raise
-        self.system.pause_emulator(True)
+        self.paused = d['mounted'] != d['pending']
+        if self.paused:
+            self.system.pause_emulator(True)
         return d['file'], f
 
     def copy_blocks(self, f):
@@ -694,5 +820,6 @@ class Disks:
 
     def copy_close(self, f, ok):
         f.close()
-        self.system.pause_emulator(False)
+        if self.paused:
+            self.system.pause_emulator(False)
         self.finish(ok, '' if ok else 'The download stopped part way.')

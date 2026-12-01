@@ -381,6 +381,8 @@ class Handler(BaseHTTPRequestHandler):
                 disks.fetch_link(form.get('url', '').strip())
             elif path == '/disks/restart':
                 disks.restart(form.get('file', ''))
+            elif path == '/disks/mount':
+                disks.mount(form.get('file', ''), form.get('on') == '1')
             elif path == '/disks/delete':
                 disks.mark(form.get('file', ''), form.get('undo') != '1')
             else:

@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Wells Riley
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The Disks window on the Mini's web page, and adding a disk during setup
-// (mac_disks.py has the other side; the ESP32's main/web_disks.js, unchanged). An upload goes in pieces of about 1 MB,
+// (mac_disks.py has the other side). The Macintosh Mini ESP32's main/web_disks.js,
+// with what the Pi adds: disk images in the home folder that aren't the Mac's show
+// too, with Mount and Unmount, and one note says a restart applies what's changed. An upload goes in pieces of about 1 MB,
 // compressed by the browser when it can, so a mostly empty disk goes fast
 // and the page never holds more than a piece.
 var MiniDisks = (function () {
@@ -249,12 +251,14 @@ var MiniDisks = (function () {
     function openMenu(row, d) {
       closeMenu();
       // Another disk that can start up the Mac, and isn't being deleted
-      var others = data.disks.filter(function (x) { return x !== d && x.boots && !x.marked; }).length;
+      var others = data.disks.filter(function (x) { return x !== d && x.boots && x.mounted; }).length;
+      var spare = !d.mounted || !d.boots || others > 0;	// the Mac can still start up without it
       var items = [
-        ["start", "Use as Startup Disk", d.boots && !d.startup && !d.marked],
+        d.mounted ? ["start", "Use as Startup Disk", d.boots && !d.startup] : null,
+        d.marked ? null : d.mounted ? ["unmount", "Unmount", spare] : ["mount", "Mount", true],
         ["copy", "Download", true],
-        d.marked ? ["undo", "Undo Delete", true] : ["delete", "Delete…", !d.boots || others > 0]
-      ];
+        d.marked ? ["undo", "Undo Delete", true] : ["delete", "Delete…", spare]
+      ].filter(Boolean);
       menu = document.createElement("div");
       menu.className = "menu";
       menu.setAttribute("role", "menu");
@@ -277,17 +281,17 @@ var MiniDisks = (function () {
       if (!data) { body.innerHTML = '<p class="small">Looking at the SD card…</p>'; return; }
       var job = data.job, busy = job.state === "running", h = "";
       if (error) h += '<div class="err">' + esc(error) + "</div>";
-      var a = added && find(added);
-      if (a) h += '<div class="note"><span>' + esc(glue(a.name + " is in. Restart your Mac to see it.")) + '</span>' +
-        '<button class="drestart" type="button">Restart</button></div>';
-      // Deleting waits for a restart, so several disks go in one
-      var gone = data.disks.filter(function (d) { return d.marked; });
-      if (gone.length) h += '<div class="note"><span>Restart to apply changes</span>' +
+      // Every change waits for a restart, so one restart does any number of them
+      var waiting = data.mac && data.disks.filter(function (d) { return d.marked || d.pending; });
+      if (waiting && waiting.length) h += '<div class="note"><span>Restart to apply changes</span>' +
         '<button class="drestart" type="button">Restart now</button></div>';
       if (busy) h += jobBlock(job);
       h += '<div class="well dl">';
       data.disks.forEach(function (d, i) {
-        var tag = d.marked ? '<span class="tag del">Restart required</span>' : d.startup ? '<span class="tag">Startup</span>' : "";
+        // What it is to the Mac, then whether that waits for a restart
+        var tag = d.marked ? "" : d.startup ? '<span class="tag">Startup</span>' :
+          d.mounted ? "" : '<span class="tag off">Not mounted</span>';
+        if (d.marked || (d.pending && data.mac)) tag += '<span class="tag del">Restart required</span>';
         h += '<div class="dr' + (d.marked ? " gone" : "") + '">' + ICON + '<span class="nm"><span class="nl"><span class="n">' +
           esc(d.name) + "</span>" + tag + '</span><span class="z">' + size(d.size) + "</span></span>" +
           (busy ? "" : '<button class="dots" type="button" data-i="' + i + '" aria-haspopup="menu" aria-label="' +
@@ -359,6 +363,11 @@ var MiniDisks = (function () {
               refresh();
             }, failed);
           }, true);
+      else if (what === "mount" || what === "unmount")	// the Mac sees it at its next restart
+        post("/disks/mount", { file: d.file, on: what === "mount" ? 1 : 0 }).then(function (j) {
+          if (j.error) error = j.error;
+          refresh();
+        }, failed);
       else if (what === "undo")	// at once: nothing is lost by it
         post("/disks/delete", { file: d.file, undo: 1 }).then(function (j) {
           if (j.error) error = j.error;
