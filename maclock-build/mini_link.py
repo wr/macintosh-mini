@@ -21,8 +21,8 @@
 #   request  'M' 'i', code (word), three words p0 p1 p2: 10 bytes
 #   reply    'M' 'i', the same code (word), length (word), length bytes
 #
-# The codes and what each answers are in the Macintosh Mini ESP32's
-# mac/MiniLink.h, which both builds follow.
+# The codes and what each answers are in mac/MiniLink.h in
+# github.com/wr/maclock-software, which both builds follow.
 #
 # stdin, stdout and stderr are all the pty, so nothing is ever printed: every
 # byte written is part of a reply. The Mac waits up to a second for each part

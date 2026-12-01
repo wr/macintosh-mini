@@ -4,8 +4,8 @@
 """Tests for mini_link.py, which answers the Mini's Mac OS software.
 
 Run: python3 -m unittest test_mini_link
-The replies are checked byte for byte against the contract in the Macintosh
-Mini ESP32's mac/MiniLink.h.
+The replies are checked byte for byte against the contract in mac/MiniLink.h
+(github.com/wr/maclock-software).
 """
 
 import os

@@ -81,8 +81,8 @@ MACEMU_COMMIT="b9a71d7a4ef109ef3b0a218a37481af37aa2974a"
 # What each installed emulator was built from (see needs_build).
 BASILISK_STAMP=/usr/local/share/macintosh-mini/basilisk.commit
 SHEEPSHAVER_STAMP=/usr/local/share/macintosh-mini/sheepshaver.commit
-# Our clean Mac OS 8.1 disk for Basilisk II (disk-image/ in this repo), offered
-# when $HOME has no disk image. Each version is a new file: pin all four.
+# Our clean Mac OS 8.1 disk for Basilisk II (github.com/wr/maclock-software),
+# offered when $HOME has no disk image. Each version is a new file: pin all four.
 DISK_DL_VERSION="2026.10.1"
 DISK_DL_URL="https://archive.org/download/macos-8.1-basilisk-ii/macos-8.1-basilisk-ii-$DISK_DL_VERSION.zip"
 DISK_DL_SHA256="ce6ee4ba5294182535d20bf6639f64415376e4420b3473167803315e615c97fa"
