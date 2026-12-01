@@ -3,7 +3,8 @@
 // The Disks window on the Mini's web page, and adding a disk during setup
 // (mac_disks.py has the other side). The Macintosh Mini ESP32's main/web_disks.js,
 // with what the Pi adds: disk images in the home folder that aren't the Mac's show
-// too, with Mount and Unmount, and one note says a restart applies what's changed. An upload goes in pieces of about 1 MB,
+// too, with Mount and Unmount, one note says a restart applies what's changed, and a copy
+// is asked for with the key /disks.json gives. An upload goes in pieces of about 1 MB,
 // compressed by the browser when it can, so a mostly empty disk goes fast
 // and the page never holds more than a piece.
 var MiniDisks = (function () {
@@ -348,7 +349,7 @@ var MiniDisks = (function () {
         }, "Download", function () {
           watch();
           var a = document.createElement("a");
-          a.href = "/disks/copy?file=" + encodeURIComponent(d.file);
+          a.href = "/disks/copy?file=" + encodeURIComponent(d.file) + "&key=" + encodeURIComponent(data.key || "");
           a.download = d.file;
           document.body.appendChild(a);
           a.click();

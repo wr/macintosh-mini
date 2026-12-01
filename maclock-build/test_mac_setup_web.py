@@ -524,7 +524,8 @@ class DisksWindow(Server):
         from test_mac_disks import hfs
         self.start_disks()
         conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=30)
-        conn.request('GET', '/disks/copy?file=Games.dsk', headers={'Host': self.H})
+        key = self.get_json()[1]['key']
+        conn.request('GET', f'/disks/copy?file=Games.dsk&key={key}', headers={'Host': self.H})
         r = conn.getresponse()
         data = r.read()
         conn.close()
@@ -533,8 +534,35 @@ class DisksWindow(Server):
         self.assertEqual(gzip.decompress(data), hfs('Games', False))
         self.assertEqual(self.sys.calls, [('pause', True), ('pause', False)])
         self.assertEqual(self.get_json()[1]['job']['state'], 'done')
-        r, _ = self.request('GET', '/disks/copy?file=nonsense', host=self.H)
+        r, _ = self.request('GET', f'/disks/copy?file=nonsense&key={key}', host=self.H)
         self.assertEqual(r.status, 409)
+
+    def test_a_copy_is_only_for_the_disks_window(self):
+        # A link on another site's page comes with the Mini's name and no word of where it's from
+        self.start_disks()
+        for path in ('/disks/copy?file=Games.dsk', '/disks/copy?file=Games.dsk&key=guess'):
+            r, _ = self.request('GET', path, host=self.H)
+            self.assertEqual(r.status, 403, path)
+        self.assertEqual(self.sys.calls, [])
+        self.assertEqual(self.get_json()[1]['job']['state'], 'idle')
+
+    def test_a_copy_nobody_takes_lets_the_mac_carry_on(self):
+        import os
+        import socket
+        import mac_setup_web
+        self.start_disks()
+        (self.home / 'Games.dsk').write_bytes(os.urandom(48 * 1024 * 1024))    # more than the sockets hold
+        self.addCleanup(setattr, mac_setup_web, 'COPY_STALL_S', mac_setup_web.COPY_STALL_S)
+        mac_setup_web.COPY_STALL_S = 0.3
+        key = self.get_json()[1]['key']
+        s = socket.create_connection(('127.0.0.1', self.port))
+        self.addCleanup(s.close)
+        s.sendall(f'GET /disks/copy?file=Games.dsk&key={key} HTTP/1.1\r\nHost: {self.H}\r\n\r\n'.encode())
+        end = time.time() + 10      # and never reads
+        while self.sys.calls != [('pause', True), ('pause', False)] and time.time() < end:
+            time.sleep(0.05)
+        self.assertEqual(self.sys.calls, [('pause', True), ('pause', False)])
+        self.assertEqual(self.get_json()[1]['job']['state'], 'failed')
 
     def test_only_the_minis_own_page(self):
         self.start_disks()
