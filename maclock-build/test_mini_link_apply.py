@@ -171,6 +171,16 @@ class Sounds(unittest.TestCase):
             self.assertLess(wav.stat().st_size, apply.MOST_SOUND_BYTES, wav.name)
 
 
+class WebPassword(unittest.TestCase):
+
+    def test_off_deletes_the_file_and_is_fine_without_one(self):
+        path = Path(tempfile.mkdtemp()) / "web-password"
+        path.write_text("{}")
+        apply.web_password_off(str(path))
+        self.assertFalse(path.exists())
+        apply.web_password_off(str(path))
+
+
 class CommandLine(unittest.TestCase):
 
     def run_main(self, *args, env=None):
@@ -186,7 +196,8 @@ class CommandLine(unittest.TestCase):
 
     def test_refuses_anything_else(self):
         for args in ((), ("zone",), ("zone", "a", "b"), ("night", "1", "2", "3"),
-                     ("sounds", "/etc/shadow"), ("shell",), ("night", "1", "2", "3", "4", "5")):
+                     ("sounds", "/etc/shadow"), ("shell",),
+                     ("web-password",), ("web-password", "on"), ("web-password", "off", "x"), ("night", "1", "2", "3", "4", "5")):
             status, err = self.run_main(*args)
             self.assertEqual(status, 2, args)
             self.assertIn("usage", err)

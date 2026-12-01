@@ -41,6 +41,7 @@ from mac_setup_rom import RomError, extract_rom
 RUN_DIR = Path('/run/mac-setup')
 STATE_DIR = Path('/var/lib/mac-setup')
 CONF = '/etc/mac-setup.conf'
+WEB_PASSWORD = STATE_DIR / 'web-password'   # web_auth.py; mini-link and mini-link-apply name it too
 SERIAL = '/sys/firmware/devicetree/base/serial-number'
 ZONE_TAB = '/usr/share/zoneinfo/zone.tab'
 
@@ -526,6 +527,7 @@ class Controller:
         self.settings = None   # mac_settings.Settings, on a Mini (serve() sets it)
         self.disks = None      # mac_disks.Disks, likewise
         self.screen = None     # mac_screen.Screen, likewise
+        self.web_auth = None   # web_auth.WebAuth: the web pages' password (serve() sets it)
 
         self.phase = None      # set by the first tick()
         self.reason = None     # first-run | button
@@ -713,6 +715,8 @@ class Controller:
         self.phase = 'rom' if self.ip else 'waiting'
 
     def _start_setup(self, reason, error=None):
+        if reason == 'button' and self.web_auth is not None:
+            self.web_auth.set(None)     # the way back in when the pages' password is forgotten
         self.reason = reason
         self.error = error
         self._clear('rom-trial')     # a ROM still on trial is abandoned
@@ -864,10 +868,12 @@ def serve():
     import mac_screen
     import mac_settings
     import mac_setup_web
+    import web_auth
     RUN_DIR.mkdir(parents=True, exist_ok=True)
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     controller = Controller(load_config(), NM(), System())
     disks = mac_disks.Disks(controller.config, controller.system, STATE_DIR / 'disks.json')
+    controller.web_auth = web_auth.WebAuth(WEB_PASSWORD)
     # The owner chooses in the installer whether the Mac has a web page. Without
     # one, nothing is served once setup is over (Controller.serving).
     if controller.config.web:

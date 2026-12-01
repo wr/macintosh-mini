@@ -211,6 +211,21 @@ class Decisions(Base):
         self.assertFalse((self.run_dir / 'requested').exists())
         self.assertFalse((self.run_dir / 'cancel').exists())
 
+    def test_button_request_turns_the_web_page_password_off(self):
+        # The way back in when it's forgotten; setup for any other reason leaves it
+        import web_auth
+        c = self.make(saved=[], ip=None, rom=True)
+        c.web_auth = web_auth.WebAuth(self.state_dir / 'web-password', rounds=50)
+        c.web_auth.set('quadra 700')
+        c.tick()
+        self.assertEqual((c.state()['phase'], c.state()['reason']), ('hotspot', 'first-run'))
+        self.assertTrue(c.web_auth.on())
+        (self.run_dir / 'requested').touch()
+        c.phase = 'off'
+        c.tick()
+        self.assertEqual((c.state()['phase'], c.state()['reason']), ('hotspot', 'button'))
+        self.assertFalse(c.web_auth.on())
+
     def test_button_hotspot_gives_up_after_300s_idle(self):
         c = self.make(saved=['Home'], rom=True)
         (self.run_dir / 'requested').touch()

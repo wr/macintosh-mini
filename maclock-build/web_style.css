@@ -162,3 +162,14 @@ input[type=range]::-moz-range-thumb{width:var(--tw);height:var(--th);border:0;bo
 .addrow{display:flex;gap:6px;margin-top:8px}
 .addrow input{flex:1;min-width:0;width:auto}
 .hint{font-size:var(--small);color:var(--muted);margin:8px 0 0}
+
+/* A Platinum window over the page, with a title bar: the web page password */
+dialog.sheet{width:calc(100% - 24px);max-width:320px;padding:0;font:inherit;color:var(--ink);border:1px solid var(--edge);border-radius:8px;
+  background:linear-gradient(var(--win),var(--win2));box-shadow:0 18px 50px rgba(20,20,50,.3),0 1px 3px rgba(20,20,50,.15)}
+dialog.sheet::backdrop{background:rgba(30,30,50,.25)}
+dialog.sheet .body{padding:14px}
+/* A link that opens more text under it: Forgot password? */
+.more{margin-top:14px}
+.more summary{display:inline;list-style:none;font-size:var(--small);color:var(--accent);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+.more summary::-webkit-details-marker{display:none}
+.more p{margin:8px 0 0}

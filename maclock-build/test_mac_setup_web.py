@@ -421,6 +421,161 @@ class SettingsPage(Server):
 
 
 
+class WebPassword(Server):
+    """The web page password: with one set, everything asks for a sign-in."""
+
+    H = '192.168.1.23'
+
+    def start_password(self, password='quadra 700', **kw):
+        import tempfile
+        import web_auth
+        SettingsPage.start_settings(self)
+        self.auth = self.ctl.web_auth = web_auth.WebAuth(Path(tempfile.mkdtemp()) / 'web-password', rounds=50)
+        if password:
+            self.auth.set(password)
+
+    def signed_in(self):
+        return {'Cookie': self.auth.cookie(True).split(';')[0]}
+
+    def password(self, fields, headers=None):
+        import json
+        r, data = self.post_form('/password', fields, host=self.H, headers=headers)
+        return r, json.loads(data)
+
+    def test_the_settings_row(self):
+        self.start_password(None)
+        r, text = self.request('GET', '/', host=self.H)
+        self.assertEqual(r.status, 200)
+        self.assertIn('<span>Web page password</span>', text)
+        self.assertIn('<span class="muted" id="pwstate">Off</span><button id="pwset" type="button">Set…</button>', text)
+        self.assertIn('<button id="out" class="linkbtn" type="button" hidden>Sign Out</button>', text)
+        self.assertIn('<label for="pw" id="pwlabel">Password</label>', text)
+        self.assertIn('hidden>Turn Off</button>', text)
+        self.auth.set('quadra 700')
+        r, text = self.request('GET', '/', host=self.H, headers=self.signed_in())
+        self.assertIn('id="pwstate">On</span><button id="pwset" type="button">Change…</button>', text)
+        self.assertIn('<button id="out" class="linkbtn" type="button">Sign Out</button>', text)
+        self.assertIn('<label for="pw" id="pwlabel">New password</label>', text)
+        self.assertIn('style="margin-right:auto">Turn Off</button>', text)
+
+    def test_every_page_and_request_asks_for_a_sign_in(self):
+        self.start_password()
+        r, text = self.request('GET', '/', host=self.H)
+        self.assertEqual(r.status, 200)
+        self.assertIn('<title>Sign In</title>', text)
+        self.assertIn('action="/signin"', text)
+        self.assertIn('Forgot password?', text)
+        self.assertNotIn('id="sform"', text)
+        for path in ('/about.json', '/disks.json', '/disks/copy?file=x', '/screen'):
+            r, text = self.request('GET', path, host=self.H)
+            self.assertEqual((r.status, text), (401, 'Sign in first.'), path)
+        r, _ = self.request('GET', '/anything', host=self.H)
+        self.assertEqual((r.status, r.getheader('Location')), (302, '/'))
+        for path in ('/settings', '/play', '/password', '/disks/delete', '/rom', '/rom-url'):
+            r, text = self.post_form(path, {'pw': 'mine now', 'off': '1', 'chime': 'StartupMacLC'}, host=self.H)
+            self.assertEqual((r.status, text), (401, 'Sign in first.'), path)
+        self.assertEqual(self.sys.calls, [])
+        self.assertEqual(self.auth.try_password('quadra 700'), 'ok')
+
+    def test_sign_in(self):
+        self.start_password()
+        r, text = self.post_form('/signin', {'password': 'quadra 800'}, host=self.H)
+        self.assertEqual(r.status, 200)
+        self.assertIn('<div class="err">That isn&#x27;t the password.</div>', text)
+        self.assertIsNone(r.getheader('Set-Cookie'))
+        r, _ = self.post_form('/signin', {'password': 'quadra 700'}, host=self.H)
+        self.assertEqual((r.status, r.getheader('Location')), (303, '/'))
+        cookie = r.getheader('Set-Cookie')
+        self.assertEqual(cookie, self.auth.cookie(True))
+        r, text = self.request('GET', '/', host=self.H, headers={'Cookie': cookie.split(';')[0]})
+        self.assertIn('id="sform"', text)
+        r, _ = self.save(self.form(dim_level='35'), headers={'Cookie': cookie.split(';')[0]})
+        self.assertEqual(r.status, 200)
+
+    def test_too_many_wrong_passwords(self):
+        self.start_password()
+        for _ in range(5):
+            self.post_form('/signin', {'password': 'no'}, host=self.H)
+        r, text = self.post_form('/signin', {'password': 'quadra 700'}, host=self.H)
+        self.assertIn('Too many wrong passwords. Wait a minute, then try again.', text)
+        self.assertIsNone(r.getheader('Set-Cookie'))
+
+    def test_sign_out(self):
+        self.start_password()
+        r, _ = self.post_form('/signout', {}, host=self.H, headers=self.signed_in())
+        self.assertEqual((r.status, r.getheader('Location')), (303, '/'))
+        self.assertIn('Max-Age=0', r.getheader('Set-Cookie'))
+        self.assertTrue(self.auth.on())     # this browser only
+
+    def test_setting_one(self):
+        self.start_password(None)
+        r, j = self.password({'pw': ''})
+        self.assertEqual(j, {'password': False, 'error': 'Type a password.'})
+        r, j = self.password({'pw': 'x' * 65})
+        self.assertEqual(j, {'password': False, 'error': 'That password is too long. Use up to 64 characters.'})
+        r, j = self.password({'pw': 'quadra 700'})
+        self.assertEqual(j, {'password': True})
+        self.assertEqual(r.getheader('Set-Cookie'), self.auth.cookie(True))     # the one who set it stays in
+        self.assertEqual(self.auth.try_password('quadra 700'), 'ok')
+        r, text = self.request('GET', '/', host=self.H)
+        self.assertIn('<title>Sign In</title>', text)
+
+    def test_changing_it_signs_the_others_out(self):
+        self.start_password()
+        other = self.signed_in()
+        r, j = self.password({'pw': 'performa'}, headers=self.signed_in())
+        self.assertEqual(j, {'password': True})
+        r, _ = self.request('GET', '/about.json', host=self.H, headers=other)
+        self.assertEqual(r.status, 401)
+
+    def test_turning_it_off(self):
+        self.start_password()
+        r, j = self.password({'off': '1'}, headers=self.signed_in())
+        self.assertEqual(j, {'password': False})
+        self.assertIn('Max-Age=0', r.getheader('Set-Cookie'))
+        r, text = self.request('GET', '/', host=self.H)
+        self.assertIn('id="sform"', text)
+
+    def test_only_the_minis_own_page_sets_it(self):
+        self.start_password(None)
+        r, _ = self.post_form('/password', {'pw': 'mine now'}, host=self.H, headers={'Origin': 'http://evil.example'})
+        self.assertEqual(r.status, 403)
+        self.assertFalse(self.auth.on())
+
+    def test_the_hotspot_stays_open(self):
+        # A Mini with a password can always be put back on a network
+        self.start_password()
+        self.ctl.s['phase'] = 'hotspot'
+        r, text = self.request('GET', '/')
+        self.assertIn('Set up Wi-Fi', text)
+        r, text = self.post_form('/connect', {'network': 'Home', 'password': 'hunter2222', 'mac_password': 'abcd',
+                                              'mac_password2': 'abcd'})
+        self.assertIn('Connecting', text)
+        self.ctl.s['phase'] = 'connecting'
+        r, text = self.request('GET', '/', host=self.H)
+        self.assertIn('Connecting', text)
+
+    def test_the_rom_page_asks_too(self):
+        self.start_password()
+        self.ctl.s['phase'] = 'rom'
+        r, text = self.request('GET', '/', host=self.H)
+        self.assertIn('<title>Sign In</title>', text)
+        r, text = self.request('GET', '/', host=self.H, headers=self.signed_in())
+        self.assertIn('Add a ROM', text)
+
+    def test_without_a_password_file_to_keep_nothing_changes(self):
+        SettingsPage.start_settings(self)      # no web_auth at all
+        r, text = self.request('GET', '/', host=self.H)
+        self.assertIn('id="pwstate">Off</span>', text)
+        r, text = self.post_form('/password', {'pw': 'x'}, host=self.H)
+        self.assertEqual(r.status, 404)
+        r, _ = self.post_form('/signin', {'password': 'x'}, host=self.H)
+        self.assertEqual((r.status, r.getheader('Location')), (303, '/'))
+
+    def save(self, *a, **kw):
+        return SettingsPage.save(self, *a, **kw)
+
+
 class DisksWindow(Server):
     """The Disks window's requests, against real files in a made-up home folder."""
 
@@ -706,6 +861,31 @@ class MacScreen(Server):
         r, _ = self.request('GET', '/screen', host=self.H)      # not a socket
         self.assertEqual(r.status, 400)
         self.assertEqual(self.readers, [])
+
+    def test_the_screen_asks_for_a_sign_in_and_closes_when_the_password_changes(self):
+        import tempfile
+        import web_auth
+        self.start_screen()
+        auth = self.ctl.web_auth = web_auth.WebAuth(Path(tempfile.mkdtemp()) / 'web-password', rounds=50)
+        auth.set('quadra 700')
+        ws = {'Host': self.H, 'Origin': f'http://{self.H}', 'Upgrade': 'websocket', 'Connection': 'Upgrade',
+              'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==', 'Sec-WebSocket-Version': '13'}
+        s = self.socket(ws)
+        self.assertRegex(s.recv(4096), rb'^HTTP/1.[01] 401 ')
+        self.assertEqual(self.readers, [])
+        s = self.socket(dict(ws, Cookie=auth.cookie(True).split(';')[0]))
+        s.settimeout(10)
+        data = b''
+        while b'restart now' not in data:
+            data += s.recv(4096)
+        self.assertTrue(data.startswith(b'HTTP/1.1 101 '))
+        auth.set('performa')
+        data = b''
+        while b'\x88\x02\x03\xf0' not in data:     # a close, 1008: within a couple of seconds
+            more = s.recv(4096)
+            self.assertTrue(more, 'closed without saying so')
+            data += more
+        s.close()
 
 if __name__ == '__main__':
     unittest.main()

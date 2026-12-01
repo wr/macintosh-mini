@@ -71,7 +71,7 @@ set -euo pipefail
 
 REPO_BRANCH="main"   # --branch: test an unmerged branch on a real Pi
 REPO_RAW="https://raw.githubusercontent.com/wr/macintosh-mini/$REPO_BRANCH"
-VERSION="1.14.0"
+VERSION="1.15.0"
 
 # SheepShaver paths (DISK_IMAGE is auto-discovered or set via --disk)
 DISK_IMAGE=""
@@ -2375,7 +2375,7 @@ if [[ $INSTALL_SHEEPSHAVER -eq 1 || $INSTALL_BASILISK -eq 1 ]]; then
     sudo install -d /usr/local/lib/mac-setup || return $?
     tmp=$(mktemp -d) || return $?
     for f in mac_setup.py mac_setup_rom.py mac_setup_web.py mac_setup_screen.py mac_settings.py \
-             mac_disks.py mac_screen.py web_style.css web_settings.js web_disks.css web_disks.js \
+             mac_disks.py mac_screen.py web_auth.py web_style.css web_settings.js web_disks.css web_disks.js \
              web_screen.css web_screen.js; do
       curl -fL --retry 3 -o "$tmp/$f" "$REPO_RAW/maclock-build/$f" || { rm -rf "$tmp"; return 1; }
     done
