@@ -393,7 +393,7 @@ class WebPage(unittest.TestCase):
         """Run pick_web_page with wt_menu answering `choice` (None = Cancel)."""
         fake = ('wt_menu() { echo "default=$3" >&2; '
                 + ('return 1; }\n' if choice is None else f'echo {choice}; }}\n'))
-        script = (fake + function('pick_web_page') + 'WEB_PAGE=""\n'
+        script = (fake + 'pick_web_password() { :; }\n' + function('pick_web_page') + 'WEB_PAGE=""\n'
                   + f'if pick_web_page {current}; then echo "web=$WEB_PAGE"; '
                   + 'else echo cancelled; fi\n')
         r = subprocess.run(['bash', '-euo', 'pipefail', '-c', script], capture_output=True, text=True)
@@ -407,6 +407,115 @@ class WebPage(unittest.TestCase):
 
     def test_cancel_leaves_the_choice_unmade(self):
         self.assertEqual(self.pick('""', None)[0], 'cancelled')
+
+    def password(self, answers, typed=(), hotspot=0, already=False, pending=''):
+        """Run pick_web_page (answering Yes) and so pick_web_password, with
+        wt_menu giving `answers` in turn and wt_password `typed` in turn (None
+        = Cancel). Returns the lines printed: the prompts, then what was set."""
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / 'menu').write_text(''.join(f'{a}\n' for a in answers))
+        (tmp / 'typed').write_text(''.join('<cancel>\n' if t is None else f'{t}\n' for t in typed))
+        if already:
+            (tmp / 'web-password').write_text('{}')
+        fake = (f'next() {{ local l; l=$(head -n 1 "{tmp}/$1"); tail -n +2 "{tmp}/$1" > "{tmp}/$1.new"; '
+                f'mv "{tmp}/$1.new" "{tmp}/$1"; printf "%s" "$l"; }}\n'
+                'wt_menu() { echo "menu: $1: ${2%%$\'\\n\'*}" >&2; next menu; }\n'
+                'wt_password() { echo "box: ${2%%$\'\\n\'*}" >&2; local t; t=$(next typed); '
+                '[[ $t == "<cancel>" ]] && return 1; printf "%s" "$t"; }\n')
+        script = (fake + function('pick_web_page') + function('pick_web_password')
+                  + f'WEB_PASSWORD_FILE={tmp}/web-password HOTSPOT_SETUP={hotspot} WEB_PAGE="" WEB_PASSWORD={pending!r}\n'
+                  + 'pick_web_page ""\necho "web=$WEB_PAGE password=$WEB_PASSWORD"\n')
+        r = subprocess.run(['bash', '-euo', 'pipefail', '-c', script], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stderr.splitlines() + r.stdout.splitlines()
+
+    def test_turning_it_on_offers_a_password(self):
+        self.assertEqual(self.password(['Yes', 'No']),
+                         ['menu: Web page: Enable remote configuration web page?',
+                          'menu: Web page password: Set a password for the web page?',
+                          'web=1 password='])
+
+    def test_a_password_is_typed_twice(self):
+        self.assertEqual(self.password(['Yes', 'Yes'], ['quadra 700', 'quadra 700']),
+                         ['menu: Web page: Enable remote configuration web page?',
+                          'menu: Web page password: Set a password for the web page?',
+                          'box: Password for the web page:', 'box: Type it again:',
+                          'web=1 password=quadra 700'])
+
+    def test_a_password_that_wont_do_is_asked_for_again(self):
+        out = self.password(['Yes', 'Yes'], ['', 'x' * 65, 'quadra 700', 'quadra 800', 'performa', 'performa'])
+        self.assertEqual(out[2:], ['box: Password for the web page:',
+                                   'box: Type a password, or Cancel to go on without one.',
+                                   'box: That password is too long. Use up to 64 characters.',
+                                   'box: Type it again:',
+                                   "box: Those didn't match. Password for the web page:",
+                                   'box: Type it again:', 'web=1 password=performa'])
+
+    def test_cancel_goes_on_without_one(self):
+        self.assertEqual(self.password(['Yes', 'Yes'], [None])[-1], 'web=1 password=')
+        self.assertEqual(self.password(['Yes', 'Yes'], ['quadra 700', None])[-1], 'web=1 password=')
+
+    def test_with_one_already_set_it_offers_to_change_it(self):
+        self.assertEqual(self.password(['Yes', 'No'], already=True)[1:],
+                         ['menu: Web page password: The web page already asks for a password. Change it?',
+                          'web=1 password='])
+
+    def test_one_typed_earlier_is_kept_unless_the_owner_says_otherwise(self):
+        # Edit settings, with Web page opened a second time
+        ask = 'menu: Web page password: The password you typed will be set when the install runs.'
+        self.assertEqual(self.password(['Yes', 'Keep it'], pending='quadra 700')[1:],
+                         [ask, 'web=1 password=quadra 700'])
+        self.assertEqual(self.password(['Yes', "Don't set one"], pending='quadra 700')[1:],
+                         [ask, 'web=1 password='])
+        self.assertEqual(self.password(['Yes', 'Change it'], ['performa', 'performa'], pending='quadra 700')[1:],
+                         [ask, 'box: Password for the web page:', 'box: Type it again:', 'web=1 password=performa'])
+        # Cancelled part way through changing it: still the one typed first
+        self.assertEqual(self.password(['Yes', 'Change it'], [None], pending='quadra 700')[-1],
+                         'web=1 password=quadra 700')
+        self.assertEqual(self.password(['No'], pending='quadra 700')[-1], 'web=0 password=')
+        self.assertEqual(self.password(['Yes'], hotspot=1, pending='quadra 700')[-1], 'web=1 password=')
+
+    def test_turning_it_off_asks_nothing(self):
+        self.assertEqual(self.password(['No']),
+                         ['menu: Web page: Enable remote configuration web page?', 'web=0 password='])
+
+    def test_not_offered_when_preparing_a_mac_for_someone_else(self):
+        self.assertEqual(self.password(['Yes'], hotspot=1),
+                         ['menu: Web page: Enable remote configuration web page?', 'web=1 password='])
+        self.assertIn('rm -f /var/lib/mac-setup/web-password', SETUP)     # and the preparer's own is erased
+
+    def failed_note(self, already):
+        tmp = Path(tempfile.mkdtemp())
+        if already:
+            (tmp / 'web-password').write_text('{}')
+        script = ('whiptail() { echo "box: $*"; }\n' + function('web_password_failed_note')
+                  + f'WEB_PASSWORD_FILE={tmp}/web-password\nweb_password_failed_note </dev/null\n')
+        r = subprocess.run(['bash', '-euo', 'pipefail', '-c', script], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def test_a_password_that_couldnt_be_saved_is_said_in_a_box_that_waits(self):
+        # (no terminal here for the box itself: what it would say is printed too)
+        out = self.failed_note(False)
+        self.assertIn("couldn't be saved, so the page has none.", out)
+        # Changing one: the page still has the old password, and says so
+        out = self.failed_note(True)
+        self.assertIn("couldn't be changed. The page still asks for the password it had.", out)
+        self.assertNotIn('has none', out)
+        fn = function('web_password_failed_note')
+        self.assertIn('--msgbox "$msg" 12 70 </dev/tty || true', fn)
+        self.assertIn('click Set… beside Web page password', fn)
+        self.assertIn('click Change… beside Web page password', fn)
+        self.assertLess(SETUP.index('web_password_failed_note\nfi'), SETUP.index('Rebooting in 5 seconds'))
+
+    def test_the_install_hands_it_to_mac_setup_on_its_input(self):
+        # Never as an argument, never in a flag: other programs can see those
+        self.assertIn('printf \'%s\\n\' "$WEB_PASSWORD" | sudo /usr/local/bin/mac-setup web-password', SETUP)
+        self.assertNotIn('--web-password', SETUP)
+        import web_auth
+        self.assertIn(f'wc -c) > {web_auth.MAX_BYTES} ))', SETUP)
+        self.assertEqual(re.search(r'^WEB_PASSWORD_FILE=(\S+)', SETUP, re.M).group(1),
+                         str(__import__('mac_setup').WEB_PASSWORD))
 
     def decide(self, installed, mode, flag='', emulator=1):
         """The block that settles WEB_PAGE, with the prompt answering No."""
@@ -745,7 +854,7 @@ class WebPages(unittest.TestCase):
         for f in files:
             self.assertTrue((here / f).is_file(), f)
         web = (here / 'mac_setup_web.py').read_text()
-        for f in re.findall(r"_asset\('([^']+)'\)", web) + ['mac_settings.py', 'mac_disks.py', 'mac_screen.py']:
+        for f in re.findall(r"_asset\('([^']+)'\)", web) + ['mac_settings.py', 'mac_disks.py', 'mac_screen.py', 'web_auth.py']:
             self.assertIn(f, files)
         self.assertIn('sudo install -m644 "$f" "/usr/local/lib/mac-setup/${f##*/}"', fn)
 

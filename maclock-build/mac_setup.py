@@ -22,6 +22,9 @@
 #   mac-setup request   start setup now (the left button's 10-second hold)
 #   mac-setup cancel    stop a setup started by the button
 #   mac-setup screen    draw the setup screen on tty1
+#   mac-setup web-password   set the web pages' password to the line on its
+#                       input (root; the installer, when the owner asks for
+#                       one). Never an argument: other programs can see those.
 # ####################################
 
 import json
@@ -41,6 +44,7 @@ from mac_setup_rom import RomError, extract_rom
 RUN_DIR = Path('/run/mac-setup')
 STATE_DIR = Path('/var/lib/mac-setup')
 CONF = '/etc/mac-setup.conf'
+WEB_PASSWORD = STATE_DIR / 'web-password'   # web_auth.py; mini-link and mini-link-apply name it too
 SERIAL = '/sys/firmware/devicetree/base/serial-number'
 ZONE_TAB = '/usr/share/zoneinfo/zone.tab'
 
@@ -526,6 +530,7 @@ class Controller:
         self.settings = None   # mac_settings.Settings, on a Mini (serve() sets it)
         self.disks = None      # mac_disks.Disks, likewise
         self.screen = None     # mac_screen.Screen, likewise
+        self.web_auth = None   # web_auth.WebAuth: the web pages' password (serve() sets it)
 
         self.phase = None      # set by the first tick()
         self.reason = None     # first-run | button
@@ -713,6 +718,8 @@ class Controller:
         self.phase = 'rom' if self.ip else 'waiting'
 
     def _start_setup(self, reason, error=None):
+        if reason == 'button' and self.web_auth is not None:
+            self.web_auth.set(None)     # the way back in when the pages' password is forgotten
         self.reason = reason
         self.error = error
         self._clear('rom-trial')     # a ROM still on trial is abandoned
@@ -864,10 +871,12 @@ def serve():
     import mac_screen
     import mac_settings
     import mac_setup_web
+    import web_auth
     RUN_DIR.mkdir(parents=True, exist_ok=True)
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     controller = Controller(load_config(), NM(), System())
     disks = mac_disks.Disks(controller.config, controller.system, STATE_DIR / 'disks.json')
+    controller.web_auth = web_auth.WebAuth(WEB_PASSWORD)
     # The owner chooses in the installer whether the Mac has a web page. Without
     # one, nothing is served once setup is over (Controller.serving).
     if controller.config.web:
@@ -907,6 +916,32 @@ def cancel():
     return 0
 
 
+def web_password(read=None, path=None):
+    """Sets the web pages' password to the first line of input. The running
+    service looks at the file for every request, so it asks from then on."""
+    import web_auth
+    # As bytes, and UTF-8 or nothing: a browser sends the password as UTF-8
+    # whatever this terminal's locale says, and the two have to match
+    line = (read or sys.stdin.buffer.readline)().rstrip(b'\r\n')
+    try:
+        password = line.decode('utf-8')
+    except UnicodeDecodeError:
+        print("mac-setup: that password has a character this terminal didn't send as UTF-8", file=sys.stderr)
+        return 2
+    if not password or len(line) > web_auth.MAX_BYTES:
+        print(f'mac-setup: a web page password is 1 to {web_auth.MAX_BYTES} characters', file=sys.stderr)
+        return 2
+    path = Path(path or WEB_PASSWORD)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    if not web_auth.WebAuth(path).set(password):
+        print(f"mac-setup: couldn't save the web page password in {path}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else ''
     if cmd == 'serve':
@@ -918,7 +953,9 @@ def main(argv):
     if cmd == 'screen':
         import mac_setup_screen
         return mac_setup_screen.main(RUN_DIR / 'status.json', RUN_DIR / 'requested')
-    print('usage: mac-setup serve|request|cancel|screen', file=sys.stderr)
+    if cmd == 'web-password':
+        return web_password()
+    print('usage: mac-setup serve|request|cancel|screen|web-password', file=sys.stderr)
     return 2
 
 

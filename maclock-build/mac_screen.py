@@ -1231,8 +1231,9 @@ def ws_read(recv):
 class Page:
     """One browser page showing the screen."""
 
-    def __init__(self, send):
+    def __init__(self, send, stale=None):
         self.send = send                # bytes -> None; raises OSError when the page has gone
+        self.stale = stale              # -> True once the web page password it signed in under has changed
         self.lock = threading.Lock()    # one frame on the wire at a time
         self.wake = threading.Condition()
         self.dirty = set()              # rows it hasn't been sent
@@ -1428,6 +1429,13 @@ class Screen:
         """Sends a page what it's owed, no faster than its share."""
         try:
             while not page.gone:
+                if page.stale is not None and page.stale():
+                    # Gone from here at once (its place, and the Mac if it was
+                    # using it), and told so: the page asks again and finds it
+                    # must sign in (web_screen.js)
+                    self.close(page)
+                    page.send(ws_frame(struct.pack('>H', 1008), opcode=8))
+                    break
                 with page.wake:
                     every = 1 / (USING_FPS if page is self.user else WATCHING_FPS)
                     wait = QUIET_S
@@ -1455,10 +1463,10 @@ class Screen:
         page.gone = True
 
     # --- pages coming and going ------------------------------------------------
-    def open(self, send):
+    def open(self, send, stale=None):
         """A page opened the screen. Returns it, or None when there are too
         many."""
-        page = Page(send)
+        page = Page(send, stale)
         with self.lock:
             if len(self.pages) >= MAX_PAGES:
                 return None
@@ -1597,9 +1605,10 @@ class Screen:
                 pass
 
 
-def serve_page(screen, connection, key):
+def serve_page(screen, connection, key, stale=None):
     """Speaks WebSocket on a connection whose request asked for /screen,
-    until the page goes. The handler has checked who's asking."""
+    until the page goes, or until stale() says the web page password it
+    signed in under has changed. The handler has checked who's asking."""
     lock = threading.Lock()
 
     def send(data):
@@ -1609,7 +1618,7 @@ def serve_page(screen, connection, key):
     send(('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
           f'Sec-WebSocket-Accept: {ws_accept(key)}\r\n\r\n').encode())
     connection.settimeout(30)       # a page that stops reading doesn't hold a frame for ever
-    page = screen.open(send)
+    page = screen.open(send, stale)
     if page is None:
         send(ws_frame(struct.pack('>H', 1013), opcode=8))   # try again later
         return
@@ -1631,6 +1640,8 @@ def serve_page(screen, connection, key):
     try:
         while not page.gone:
             op, payload = ws_read(recv)
+            if page.gone or (stale is not None and stale()):
+                break       # signed out meanwhile: nothing more from it reaches the Mac
             if op == 1:
                 screen.command(page, payload.decode('utf-8', 'replace'))
             elif op == 9:

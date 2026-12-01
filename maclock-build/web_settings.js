@@ -1,13 +1,25 @@
 // SPDX-FileCopyrightText: 2026 Wells Riley
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The Settings window (mac_setup_web.py): playing a chime, the slider's fill,
-// and saving without leaving the page, with a toast that says how it went.
+// and saving without leaving the page, with a toast that says how it went; and
+// for every script on the page, going to sign in when the Mini asks.
 // The Macintosh Mini ESP32's main/web_settings.js, but for what a save answers:
 // here a chime can fail to change too, so the answer says which chime is set
 // (chime) and whether the name was the problem (bad_name).
 (function () {
   var $ = function (id) { return document.getElementById(id); };
   var form = $("sform"), name = $("h"), note = $("gnote"), said = $("said");
+  var out = $("out");
+
+  // A password was set, or changed, from somewhere else: the Mini answers 401
+  // to everything, and loading the page again shows where to sign in
+  var plain = window.fetch;
+  window.fetch = function () {
+    return plain.apply(this, arguments).then(function (r) {
+      if (r.status === 401) location.reload();
+      return r;
+    });
+  };
 
   $("play").onclick = async function () {
     var c = $("c").value;
@@ -63,6 +75,43 @@
     if (ok) name.removeAttribute("aria-invalid"); else name.setAttribute("aria-invalid", "true");
   }
   name.addEventListener("input", function () { nameOk(true); });
+
+  // The web page password: its row says On or Off, and its button opens the
+  // dialog that sets it or turns it off there and then, apart from Save
+  var pwd = $("pwd"), pw = $("pw"), pwerr = $("pwerr"), pwoff = $("pwoff");
+  function pwSay(text) { pwerr.textContent = text || ""; pwerr.hidden = !text; }
+  function pwShow(on) {
+    $("pwstate").textContent = on ? "On" : "Off";
+    $("pwset").textContent = on ? "Change…" : "Set…";
+    $("pwlabel").textContent = on ? "New password" : "Password";
+    pwoff.hidden = !on;
+    out.hidden = !on || !form.hasAttribute("data-live");
+  }
+  function pwSend(body, done) {
+    var all = pwd.querySelectorAll("button");
+    for (var i = 0; i < all.length; i++) all[i].disabled = true;
+    fetch("/password", { method: "POST", body: body, headers: { "Content-Type": "application/x-www-form-urlencoded" } })
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function (j) {
+        pwShow(j.password);
+        if (j.error) { pwSay(j.error); pw.focus(); return; }
+        pwd.close();
+        toast(done);
+      })
+      .catch(function () { pwSay("Your Mini didn't answer. Try again in a moment."); })
+      .finally(function () { for (var i = 0; i < all.length; i++) all[i].disabled = false; });
+  }
+  $("pwset").onclick = function () { pw.value = ""; pwSay(""); pwd.showModal(); pw.focus(); };
+  $("pwno").onclick = function () { pwd.close(); };
+  pwoff.onclick = function () { pwSend("off=1", "Password turned off"); };
+  $("pwform").addEventListener("submit", function (e) {
+    e.preventDefault();
+    if (!pw.value) { pwSay("Type a password."); pw.focus(); return; }
+    pwSend("pw=" + encodeURIComponent(pw.value), "Password set");
+  });
+  out.onclick = function () {
+    fetch("/signout", { method: "POST" }).catch(function () {}).then(function () { location.href = "/"; });
+  };
 
   if (!form.hasAttribute("data-live")) return;	// during setup, saving goes on to the next page
   var save = form.querySelector("button[type=submit]"), label = save.textContent;

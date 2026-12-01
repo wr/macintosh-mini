@@ -12,6 +12,9 @@
 #   - On the owner's Wi-Fi, while there's no ROM: the ROM page.
 #   - On the owner's Wi-Fi, once the Mac is running: the Settings page
 #     (mac_settings.py), at the Mini's address or <its name>.local.
+# With a web page password set (web_auth.py), everything on the owner's Wi-Fi
+# asks for a sign-in first; the hotspot's pages stay open, so a Mini with a
+# password can always be put back on a network.
 # Everything is inline: phones on the hotspot have no internet. The pages look
 # like the Macintosh Mini ESP32's (web_style.css is its stylesheet).
 # ####################################
@@ -29,6 +32,7 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import web_auth
 from mac_setup import ConnectRequest
 
 HOTSPOT_IP = '10.42.0.1'
@@ -219,6 +223,26 @@ def rom_done_page():
                 'Reload this page and try another.</p>')
 
 
+PW_NOTE = ('Asked for when this page is opened. It crosses your Wi-Fi as typed, '
+           "so don't reuse one from somewhere else.")
+
+
+def signin_page(error=None):
+    """What a browser that hasn't signed in gets in place of every page."""
+    body = (_error(error)
+            + '<form method="post" action="/signin"><input id="p" name="password" '
+            f'aria-label="Web page password" type="password" maxlength="{web_auth.MAX_BYTES}" '
+            'autocomplete="current-password" autofocus>'
+            '<div class="acts"><button class="dflt" type="submit">Sign In</button></div></form>'
+            # Opens downwards, in the window
+            '<details class="more"><summary>Forgot password?</summary>'
+            '<p class="small">On the Mini, open Maclock Setup and turn off Web page password.</p>'
+            "<p class=\"small\">Or hold the Mini's left button for 10 seconds. That turns the password "
+            'off and starts Wi-Fi setup again.</p></details>')
+    # "body": it comes before the pages' own style
+    return page('Sign In', body, head='<style>body .win{max-width:300px}</style>')
+
+
 def _dim_menu(ident, name, label, value, sun, sun_word, sun_name, start, sun_known):
     """A menu of dimming times like the control panel's: sunset (or sunrise)
     first, then every half hour from `start`, and the chosen time if it's
@@ -295,13 +319,16 @@ def mac_page(settings_body, disks):
         f'<script>{SCREEN_JS}</script>{disks_script}</body></html>')
 
 
-def settings_page(s, note=None, error=None, bad_name=None, disks=False, screen=False):
+def settings_page(s, note=None, error=None, bad_name=None, disks=False, screen=False, password=False):
     """The Settings window: two group boxes of rows, as in a control panel,
     the second titled by its checkbox. `s` is mac_settings.Settings.read().
     How the last save went is a toast; bad_name is a name that wasn't taken,
     shown again to be put right. Saving happens in place (web_settings.js).
     With `disks`, the Disks window (web_disks.js) goes under it; with
-    `screen`, both go beside the Mac's screen (mac_page)."""
+    `screen`, both go beside the Mac's screen (mac_page). The first box's
+    last row is the web page password (web_auth.py), named as Maclock Setup
+    names it: On or Off (`password`) and a button for its dialog, which sets
+    it or turns it off there and then (/password), apart from Save."""
     esc = html.escape
     chimes = ''.join(f'<option value="{esc(f)}"{" selected" if f == s["chime"] else ""}>{esc(n)}</option>'
                      for f, n in s['chimes'])
@@ -328,7 +355,9 @@ def settings_page(s, note=None, error=None, bad_name=None, disks=False, screen=F
         f'<button id="play" class="icon" type="button" aria-label="Play">{PLAY_ICON}</button></span></div>'
         '<div class="r"><label for="z">Time zone</label><span class="v"><select id="z" name="tz">'
         + zone_options
-        + '</select></span></div></div>'
+        + '</select></span></div><div class="r"><span>Web page password</span><span class="v">'
+        f'<span class="muted" id="pwstate">{"On" if password else "Off"}</span>'
+        f'<button id="pwset" type="button">{"Change…" if password else "Set…"}</button></span></div></div>'
         '<fieldset class="grp"><legend><label class="check"><input id="d" name="dim_on" type="checkbox" '
         f'value="1"{" checked" if s["dim_on"] else ""}>Dim at night</label></legend>'
         '<div class="r"><label for="f1">From</label><span class="v">'
@@ -341,8 +370,20 @@ def settings_page(s, note=None, error=None, bad_name=None, disks=False, screen=F
         '<span class="muted">Off</span><input id="l" name="dim_level" type="range" min="0" max="100" '
         f'value="{s["dim_level"]}" style="--f:{s["dim_level"] / 100:.2f}"></span></div>'
         f'<p class="gnote" id="gnote">{esc(s["note"])}</p></fieldset>'
-        f'<div class="foot">{version}<button class="dflt" type="submit">Save</button></div>'
-        f'</form><script>{SETTINGS_JS}</script>')
+        f'<div class="foot">{version}'
+        # In a span: the foot pushes its own buttons to the right
+        f'<span><button id="out" class="linkbtn" type="button"{"" if password else " hidden"}>Sign Out</button></span>'
+        '<button class="dflt" type="submit">Save</button></div></form>'
+        '<dialog id="pwd" class="sheet" aria-labelledby="pwt"><div class="bar"><h1 id="pwt">Web Page Password</h1></div>'
+        '<form id="pwform" class="body"><div class="err" id="pwerr" hidden></div>'
+        f'<label for="pw" id="pwlabel">{"New password" if password else "Password"}</label>'
+        f'<input id="pw" type="password" maxlength="{web_auth.MAX_BYTES}" autocomplete="new-password">'
+        f'<p class="small" style="margin:10px 0 0">{esc(PW_NOTE)}</p>'
+        '<div class="acts"><button id="pwoff" type="button" style="margin-right:auto"'
+        f'{"" if password else " hidden"}>Turn Off</button>'
+        '<button id="pwno" type="button">Cancel</button>'
+        '<button class="dflt" type="submit">Set Password</button></div></form></dialog>'
+        f'<script>{SETTINGS_JS}</script>')
     if screen:
         return mac_page(body, disks)
     if not disks:
@@ -373,8 +414,36 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != 'HEAD':
             self.wfile.write(data)
 
-    def _redirect(self):
-        self._send(302, '', {'Location': PORTAL_URL})
+    def _redirect(self, to=PORTAL_URL):
+        self._send(302, '', {'Location': to})
+
+    def _auth(self):
+        """The web pages' password (web_auth.WebAuth), on a Mini that has one to set."""
+        return getattr(self.server.controller, 'web_auth', None)
+
+    def _signed_in(self):
+        auth = self._auth()
+        return auth is None or auth.ok(self.headers.get('Cookie'))
+
+    def _sign_in_first(self):
+        # With what was being sent read first: closing on an upload part way
+        # reaches the browser as a broken connection, not as this answer
+        self._discard_body()
+        return self._send(401, 'Sign in first.', kind='text/plain')
+
+    def _discard_body(self, most=MAX_ROM_BYTES):
+        try:
+            left = int(self.headers.get('Content-Length') or 0)
+        except ValueError:
+            left = 0
+        if left > most:
+            self.close_connection = True
+            return
+        while left > 0:
+            got = self.rfile.read(min(left, 64 * 1024))
+            if not got:
+                break
+            left -= len(got)
 
     def _body(self, limit):
         try:
@@ -387,7 +456,13 @@ class Handler(BaseHTTPRequestHandler):
         return self.rfile.read(length)
 
     def _host(self):
-        return (self.headers.get('Host') or '').split(':')[0]
+        """The name or address the page was opened at, without the port (an
+        IPv6 address without its brackets)."""
+        host = (self.headers.get('Host') or '').strip()
+        try:
+            return urllib.parse.urlsplit('//' + host).hostname or ''
+        except ValueError:
+            return host.split(':')[0]
 
     def _settings(self, s):
         """The Mini's settings, once setup is over and there are some to show."""
@@ -400,12 +475,16 @@ class Handler(BaseHTTPRequestHandler):
         """Whether a form came from the Mini's own page, opened at its address
         or its name (kitchen-mac.local, or kitchen-mac.lan and the like from
         a router). Any other web page the owner has open could post here
-        too, and nothing on this page asks for a password."""
+        too, and without a web page password nothing here asks who's there."""
+        return self._from_mini(settings.hostname())
+
+    def _from_mini(self, name):
+        """_own_page, for a Mini called `name`."""
         host = self._host().lower()
         try:
             ipaddress.ip_address(host)
         except ValueError:
-            if host.split('.')[0] != settings.hostname().lower():
+            if host.split('.')[0] != (name or '').lower():
                 return False
         origin = self.headers.get('Origin')
         if origin is None:
@@ -432,8 +511,10 @@ class Handler(BaseHTTPRequestHandler):
         return getattr(self.server.controller, 'screen', None) if settings else None
 
     def _settings_page(self, settings, **kw):
+        auth = self._auth()
         return settings_page(settings.read(), disks=self._disks(settings) is not None,
-                             screen=self._screen(settings) is not None, **kw)
+                             screen=self._screen(settings) is not None,
+                             password=auth is not None and auth.on(), **kw)
 
     def _about(self, ctl, settings):
         """System Stats, for web_screen.js: sizes in bytes as [free, all], the
@@ -469,8 +550,64 @@ class Handler(BaseHTTPRequestHandler):
         key = self.headers.get('Sec-WebSocket-Key')
         if (self.headers.get('Upgrade') or '').lower() != 'websocket' or not key or not self.headers.get('Origin'):
             return self._send(400, page('Not here', '<p>That address is for the page itself.</p>'))
+        # Signed in under the password as it is now: once it's set again, or
+        # turned off, this page signs in again like every other
+        auth = self._auth()
+        was = auth.key() if auth else None
+        if auth and not auth.ok(self.headers.get('Cookie')):
+            return self._sign_in_first()
         self.close_connection = True
-        mac_screen.serve_page(screen, self.connection, key)
+        mac_screen.serve_page(screen, self.connection, key,
+                              stale=(lambda: auth.key() != was) if auth else None)
+
+    def _signin(self):
+        """The sign-in page's password. Right: the browser gets its cookie and
+        the page it came for."""
+        password = self._form(1024).get('password', '')
+        auth = self._auth()
+        if auth is None or not auth.on():
+            return self._send(303, '', {'Location': '/'})
+        result, key = auth.sign_in(password)
+        if result == web_auth.OK:
+            return self._send(303, '', {'Location': '/', 'Set-Cookie': auth.cookie_for(key)})
+        if result == web_auth.WAIT:
+            return self._send(200, signin_page('Too many wrong passwords. Wait a minute, then try again.'))
+        return self._send(200, signin_page("That isn't the password."))
+
+    def _signout(self):
+        self._form(1024)
+        auth = self._auth()
+        return self._send(303, '', {'Location': '/', **({'Set-Cookie': auth.cookie(False)} if auth else {})})
+
+    def _password(self):
+        """The password's dialog: pw sets it, off turns it off. The browser
+        that set it stays signed in; every other one signs in again."""
+        form = self._form(1024)
+        auth = self._auth()
+        if auth is None:
+            return self._json({'password': False, 'error': "The Mini can't do that."}, 404)
+        error, cookie = None, None
+        pw = form.get('pw', '')
+        if form.get('off'):
+            if auth.set(None):
+                cookie = auth.cookie(False)
+            else:
+                error = "The Mini couldn't turn the password off. Try again."
+        elif not pw:
+            error = 'Type a password.'
+        elif len(pw.encode()) > web_auth.MAX_BYTES:
+            error = f'That password is too long. Use up to {web_auth.MAX_BYTES} characters.'
+        else:
+            key = auth.set(pw)
+            if key:
+                cookie = auth.cookie_for(key)   # for the password this browser set, whatever follows
+            else:
+                error = "The Mini couldn't save the password. Try again."
+        out = {'password': auth.on()}
+        if error:
+            out['error'] = error
+        return self._send(200, json.dumps(out), {'Set-Cookie': cookie} if cookie else None,
+                          kind='application/json')
 
     def _number(self, header):
         try:
@@ -580,6 +717,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, portal_page(s))
         if s['phase'] == 'connecting' and path == '/':
             return self._send(200, connecting_page(s['network'] or ''))
+        if not self._signed_in():
+            if path == '/':
+                return self._send(200, signin_page())
+            if path in ('/screen', '/about.json', '/disks.json'):
+                return self._sign_in_first()    # the page's scripts then load it again, to sign in
+            return self._redirect('/')          # an address the browser went to, a disk's copy included
         if s['phase'] == 'rom' and path == '/':
             return self._send(200, rom_page(s))
         if s['phase'] == 'starting' and path == '/':
@@ -620,6 +763,18 @@ class Handler(BaseHTTPRequestHandler):
             if error:
                 return self._send(200, portal_page(ctl.state(), error))
             return self._send(200, connecting_page(req.ssid))
+        if s['phase'] != 'hotspot':
+            if path in ('/signin', '/signout'):
+                # Only from the Mini's own page: another site's page could
+                # otherwise use up the wrong tries and keep the owner out
+                # (by its name as it is now, where there are settings to say)
+                now = self._settings(s)
+                if not self._from_mini(now.hostname() if now else s.get('hostname')):
+                    self._discard_body()
+                    return self._send(403, page('Not here', "<p>Open the Mini's own page to sign in.</p>"))
+                return self._signin() if path == '/signin' else self._signout()
+            if not self._signed_in():
+                return self._sign_in_first()
         if s['phase'] == 'rom' and path == '/rom':
             data = self._body(MAX_ROM_BYTES)
             if data is None:
@@ -634,9 +789,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, rom_page(s, str(e)))
             return self._rom_result(ctl, s, data)
         settings = self._settings(s)
-        if settings and (path in ('/settings', '/play') or path.startswith('/disks/')):
+        if settings and (path in ('/settings', '/play', '/password') or path.startswith('/disks/')):
             if not self._own_page(settings):
                 return self._send(403, page('Not here', "<p>Open the Mini's own page to change its settings.</p>"))
+            if path == '/password':
+                return self._password()
             if path == '/play':
                 settings.play(self._form(512).get('chime', ''))
                 return self._send(200, 'ok', kind='text/plain')

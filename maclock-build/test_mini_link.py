@@ -165,6 +165,7 @@ class Replies(unittest.TestCase):
     def mini(self):
         return ml.Mini(home=str(self.home), power_supply=self.power,
                        run_dir=str(self.run_dir), install_state=str(self.state),
+                       web_password=str(self.home / "web-password"),
                        night_conf=str(self.night_conf), wifi=lambda: self.wifi,
                        apply=self.apply, spawn=self.spawn, send_level=self.send,
                        zone=self.zone, zone_tabs=(ZONE_TAB, ZONE_TAB), now=NOON)
@@ -432,6 +433,34 @@ class Replies(unittest.TestCase):
         mini = self.mini()
         mini.wifi = lambda: 1 / 0
         self.assertEqual(mini.answer(code("MS")), b"MiMS\0\0")
+
+
+class WebPassword(Replies):
+    """'MW' and 'Mw': Maclock Setup shows whether the web page asks for a
+    password, and can turn it off but never set one."""
+
+    def test_says_whether_one_is_set(self):
+        self.assertEqual(self.ask("MW"), b"\0\0")
+        (self.home / "web-password").write_text("{}")
+        self.assertEqual(self.ask("MW"), b"\0\1")
+
+    def test_turns_it_off(self):
+        self.assertEqual(self.ask("Mw", 0), b"\0\0")
+        self.assertEqual(self.apply.calls, [("web-password", "off")])
+
+    def test_never_sets_one(self):
+        self.assertEqual(struct.unpack(">h", self.ask("Mw", 1))[0], ml.PARAM_ERR)
+        self.assertEqual(self.apply.calls, [])
+
+    def test_says_when_it_couldnt(self):
+        self.apply.result = False
+        self.assertEqual(struct.unpack(">h", self.ask("Mw", 0))[0], ml.IO_ERR)
+
+    def test_every_program_names_the_same_file(self):
+        import mac_setup
+        import mini_link_apply
+        self.assertEqual(ml.WEB_PASSWORD, str(mac_setup.WEB_PASSWORD))
+        self.assertEqual(mini_link_apply.WEB_PASSWORD, str(mac_setup.WEB_PASSWORD))
 
 
 class InstallerAgrees(unittest.TestCase):
