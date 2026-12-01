@@ -70,8 +70,8 @@ open the display. Reading the whole window costs 45 ms on a Zero 2 W; the memory
 ## Board revisions
 - `maclock-pcb/` holds rev 2027.01: one board for the Pi and ESP32-P4 builds, with a 5 V boost,
   one-way switch, latching low-battery cutoff, TCA9554 input chip, MAX17048 gauge and an 8-pin
-  link (SDA SCL GND 5V 5V GND INT AUDIO). Red solder mask. Not built or tested yet, and its
-  software isn't written. The GPIO interposer in `maclock-interposer/` is rev 2027.01 too: the
+  link (SDA SCL GND 5V 5V GND INT AUDIO). Red solder mask. Not built or tested yet. Its Pi
+  software is written but has never run on one (`maclock-build/mini_board.py`). The GPIO interposer in `maclock-interposer/` is rev 2027.01 too: the
   same 8-pin link, I²C pull-ups to the Pi's 3.3 V on GPIO 10/11, INT on GPIO 27, red, 1.6 mm. It
   takes a Pi Zero 2 W or a Pi 3 A+: its Pi socket (J1, 7.1 mm) sits 6 mm below the screen's, just
   above J2, so a 3 A+ fits under the rear shell's handle (checked in the shell, as is the ESP32-P4
@@ -89,6 +89,13 @@ open the display. Reading the whole window costs 45 ms on a Zero 2 W; the memory
   interposer (1×7 socket, 7.1 mm) is at `e557f70`.
 - The earlier boards that were built and sold say rev 2026.09 on the silk (`fad641b`). Anything
   about those boards means 2026.09, even where it says "2026.10": rev 2026.10 was never built.
+
+- GPIO 10, 11 and 27 mean different things on the two boards: the dial and a button up to
+  2026.11, SDA, SCL and INT on 2027.01. `mini_board.py` decides at start-up from the interposer's
+  pull-ups (older boards have none) and only then loads `maclock-2027.dts`; that overlay never
+  goes in `config.txt`. Any doubt means an older board, and the helpers fall back to the Pi's
+  pins. `BOARD` in `/etc/macintosh-mini.conf` overrides it; updates pin existing Minis to
+  `2026.11` so they are never checked.
 
 ## KiCad
 Three tools, three jobs:
@@ -172,7 +179,7 @@ Anything an owner sees or hears on a Mini gets tried on a real Pi before it's ca
 ## Layout
 ```
 setup.sh            the installer (curl | bash from main)
-maclock-build/      Pi helpers it installs (buttons, brightness, Wi-Fi setup and the Settings web page, the link to Mac OS) and their tests
+maclock-build/      Pi helpers it installs (buttons, brightness, which main board is fitted, Wi-Fi setup and the Settings web page, the link to Mac OS) and their tests
 emulators/          emulator notes and the startup chimes
 maclock-pcb/        breakout board (KiCad 10)
 maclock-interposer/ GPIO interposer between the Pi and the screen (KiCad 10)

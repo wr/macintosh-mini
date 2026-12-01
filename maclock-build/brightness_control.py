@@ -6,7 +6,9 @@
 # brightness_control.py
 #
 # Rotary encoder brightness control for Waveshare 2.8" DPI LCD.
-# Encoder CLK on GPIO 11, DT on GPIO 10.
+# Encoder CLK on GPIO 11, DT on GPIO 10. On a rev 2027.01 main board the
+# dial is on its input chip instead (A on P1, B on P0); mini_board.py says
+# which board this is.
 # Controls backlight via the kernel pwm-gpio driver on GPIO 18.
 #
 # March 26, 2026 - https://wells.ee/projects/macintosh-mini/
@@ -16,6 +18,7 @@ import os
 import signal
 import socket
 import sys
+import threading
 import time
 import traceback
 from datetime import datetime
@@ -29,6 +32,11 @@ try:
 except ImportError:
     print("lgpio not found. Install: sudo apt-get install python3-lgpio")
     sys.exit(1)
+
+try:
+    import mini_board
+except ImportError:     # an install from before rev 2027.01: the Pi's pins
+    mini_board = None
 
 # --- Config ---
 CLK_PIN = 11
@@ -76,6 +84,11 @@ TRANSITION = [
     -1,  0,  0,  1,
      0,  1, -1,  0,
 ]
+
+# On the input chip every read is a trip down a software I2C bus, so the
+# dial isn't sampled all the time there: the chip says when a contact moves,
+# and it is sampled every POLL_S from then until it has been still this long.
+DIAL_QUIET_S = 0.05
 
 level = 100    # dial position, 0-100
 h = None
@@ -266,6 +279,108 @@ def set_backlight(dial):
     write(os.path.join(pwm_dir, "duty_cycle"), duty_for(dial))
 
 
+# --- The dial ---
+# Three places it can be. Each gives the two contacts as a number 0-3,
+# says whether they are worth reading just now, and does the loop's sleep.
+
+class PinDial:
+    """On the Pi's own pins (boards before rev 2027.01): read every tick."""
+
+    def __init__(self, lg, handle, clk=CLK_PIN, dt=DT_PIN):
+        self.lg, self.h, self.clk, self.dt = lg, handle, clk, dt
+        lg.gpio_claim_input(handle, clk, lg.SET_PULL_UP)
+        lg.gpio_claim_input(handle, dt, lg.SET_PULL_UP)
+
+    def read(self):
+        return ((self.lg.gpio_read(self.h, self.clk) << 1)
+                | self.lg.gpio_read(self.h, self.dt))
+
+    def active(self, now):
+        return True
+
+    def sleep(self, busy):
+        time.sleep(POLL_S)
+
+
+class ChipDial:
+    """On the rev 2027.01 board's input chip: read only while it moves."""
+
+    def __init__(self, lg, handle, clk, dt, now=None):
+        self.lg, self.h, self.clk, self.dt = lg, handle, clk, dt
+        self.moved = threading.Event()
+        self.callbacks = []
+        for line in (clk, dt):      # the chip has its own pull-ups
+            lg.gpio_claim_alert(handle, line, lg.BOTH_EDGES, 0)
+            self.callbacks.append(
+                lg.callback(handle, line, lg.BOTH_EDGES, self._edge))
+        self.last_edge = time.monotonic() if now is None else now
+        self.reading = True
+
+    def _edge(self, chip, line, level, tick):
+        self.moved.set()
+
+    def read(self):
+        return ((self.lg.gpio_read(self.h, self.clk) << 1)
+                | self.lg.gpio_read(self.h, self.dt))
+
+    def active(self, now):
+        if self.moved.is_set():
+            self.moved.clear()
+            self.last_edge = now
+        self.reading = now - self.last_edge < DIAL_QUIET_S
+        return self.reading
+
+    def sleep(self, busy):
+        if busy or self.reading:
+            time.sleep(POLL_S)
+        else:
+            self.moved.wait(CONTROL_POLL_S)     # an edge wakes it early
+
+
+class NoDial:
+    """No dial could be opened. The backlight, the night schedule and Mac
+    OS's brightness slider still work."""
+
+    h = None
+
+    def read(self):
+        return 0
+
+    def active(self, now):
+        return False
+
+    def sleep(self, busy):
+        time.sleep(POLL_S if busy else CONTROL_POLL_S)
+
+
+def open_dial(lg, board=mini_board):
+    """The dial, wherever it is. The Pi's own pins unless mini_board.py found
+    a rev 2027.01 board and its input chip opens; any doubt means the Pi's
+    pins. Never raises: a Mini with no dial still needs its backlight."""
+    if board is not None and board.answer() == board.NEW:
+        handle = None
+        try:
+            found = board.find_chip(lg)
+            if found is not None:
+                handle = found[0]
+                return ChipDial(lg, handle, board.LINE_DIAL_A, board.LINE_DIAL_B)
+        except Exception as e:
+            print(f"Input chip: {e}", flush=True)
+            if handle is not None:
+                lg.gpiochip_close(handle)
+        print("Rev 2027.01 board, but its input chip won't open; "
+              "trying the Pi's own pins", flush=True)
+    handle = None
+    try:
+        handle = lg.gpiochip_open(0)
+        return PinDial(lg, handle)
+    except Exception as e:
+        print(f"No dial: {e}", flush=True)
+        if handle is not None:
+            lg.gpiochip_close(handle)
+        return NoDial()
+
+
 def cleanup(*_):
     # Reachable twice on SIGTERM: once from the handler, then again from the
     # finally block as SystemExit unwinds. Only the first pass should run.
@@ -288,9 +403,8 @@ def main():
     pwm_dir = open_backlight()
     set_backlight(level)
 
-    h = lgpio.gpiochip_open(0)
-    lgpio.gpio_claim_input(h, CLK_PIN, lgpio.SET_PULL_UP)
-    lgpio.gpio_claim_input(h, DT_PIN, lgpio.SET_PULL_UP)
+    dial = open_dial(lgpio)
+    h = dial.h
 
     settings = NightSettings()
     schedule = night_schedule.Schedule()
@@ -304,7 +418,7 @@ def main():
     signal.signal(signal.SIGTERM, cleanup)
     signal.signal(signal.SIGINT, cleanup)
 
-    encoded = (lgpio.gpio_read(h, CLK_PIN) << 1) | lgpio.gpio_read(h, DT_PIN)
+    encoded = dial.read()
     accum = 0
     last_dir = 0
     last_move = time.monotonic()
@@ -318,8 +432,8 @@ def main():
 
     try:
         while True:
-            sample = ((lgpio.gpio_read(h, CLK_PIN) << 1)
-                      | lgpio.gpio_read(h, DT_PIN))
+            sample = (dial.read() if dial.active(time.monotonic())
+                      else encoded)
             if sample != encoded:
                 accum += DIAL_DIRECTION * TRANSITION[(encoded << 2) | sample]
                 encoded = sample
@@ -384,7 +498,7 @@ def main():
                 set_backlight(shown)
                 last_duty = duty
 
-            time.sleep(POLL_S)
+            dial.sleep(shown != level)
     except Exception:
         failed = True
         print(traceback.format_exc(), flush=True)

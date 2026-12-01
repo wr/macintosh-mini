@@ -1,6 +1,9 @@
 [Unit]
 Description=GPIO button handler
-After=multi-user.target
+After=multi-user.target mini-board.service
+# Which board is fitted, so which pins to read. Wanted, not required: without
+# an answer the helper uses the older boards' pins.
+Wants=mini-board.service
 
 [Service]
 Type=simple

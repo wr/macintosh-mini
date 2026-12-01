@@ -706,5 +706,97 @@ class WebPages(unittest.TestCase):
         self.assertEqual((tmp / 'sudo.log').read_text(), 'install -d /usr/local/lib/mac-setup\n')
         self.assertEqual([p.name for p in tmp.iterdir() if p.name.startswith('tmp.')], [])
 
+
+
+class BoardSetting(unittest.TestCase):
+    """BOARD tells mini_board.py which main board to expect. A Mini set up
+    before rev 2027.01 existed is pinned to the older boards, so the check
+    never runs on it; only a new install is checked."""
+
+    def setting(self, line, had_maclock):
+        script = function('board_setting') + f'board_setting "{line}" "{had_maclock}"\n'
+        r = subprocess.run(['bash', '-euo', 'pipefail', '-c', script],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip()
+
+    def test_update_of_an_older_install_is_pinned(self):
+        self.assertEqual(self.setting('', 1), '2026.11')
+
+    def test_new_install_is_checked(self):
+        self.assertEqual(self.setting('', 0), 'auto')
+        self.assertEqual(self.setting('', ''), 'auto')
+
+    def test_a_line_already_there_is_kept(self):
+        for line in ('auto', '2026.11', '2027.01'):
+            for had in (0, 1):
+                self.assertEqual(self.setting(line, had), line)
+
+    def test_a_mistyped_line_is_decided_afresh(self):
+        self.assertEqual(self.setting('2027', 1), '2026.11')
+        self.assertEqual(self.setting('yes', 0), 'auto')
+
+    def run_with_sudo(self, script, state_text):
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / 'bin').mkdir()
+        (tmp / 'bin' / 'sudo').write_text('#!/bin/bash\nexec "$@"\n')
+        (tmp / 'bin' / 'sudo').chmod(0o755)
+        state = tmp / 'macintosh-mini.conf'
+        if state_text is not None:
+            state.write_text(state_text)
+        r = subprocess.run(['bash', '-euo', 'pipefail', '-c', f'INSTALL_STATE={state}\n' + script],
+                           capture_output=True, text=True,
+                           env={'PATH': f'{tmp}/bin:{os.environ["PATH"]}'})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return state.read_text()
+
+    def test_written_before_the_check_first_runs(self):
+        fn = function('install_gpio_helpers')
+        self.assertLess(fn.index('write_board_setting'),
+                        fn.index('systemctl restart mini-board.service'))
+        self.assertLess(fn.index('systemctl restart mini-board.service'),
+                        fn.index('systemctl restart brightness-control.service'))
+
+    def test_line_added_to_an_older_install(self):
+        script = function('write_board_setting') + 'BOARD=2026.11\nwrite_board_setting\n'
+        self.assertEqual(self.run_with_sudo(script, 'VERSION=1.13.0\nMACLOCK=1\n'),
+                         'VERSION=1.13.0\nMACLOCK=1\nBOARD=2026.11\n')
+
+    def test_line_replaced_not_repeated(self):
+        script = function('write_board_setting') + 'BOARD=auto\nwrite_board_setting\n'
+        self.assertEqual(self.run_with_sudo(script, 'BOARD=2027.01\nVERSION=1.14.0\n'),
+                         'VERSION=1.14.0\nBOARD=auto\n')
+
+    def test_line_written_on_a_fresh_card(self):
+        script = function('write_board_setting') + 'BOARD=auto\nwrite_board_setting\n'
+        self.assertEqual(self.run_with_sudo(script, None), 'BOARD=auto\n')
+
+    RECORD = ('VERSION=9.9.9\nINSTALLED_EMULATOR=basilisk\nINSTALLED_MACLOCK=1\n'
+              'INSTALL_BASILISK=0\nINSTALL_SHEEPSHAVER=0\nINSTALL_MACLOCK={maclock}\n'
+              'PERF=1\nBLUETOOTH=0\nAUDIO_GATE=0\nINSTALLED_BOARD={installed}\n{board}'
+              'record_install\n')
+
+    def record(self, maclock, installed, board):
+        script = function('record_install') + self.RECORD.format(
+            maclock=maclock, installed=installed, board=board)
+        return self.run_with_sudo(script, 'VERSION=1.0.0\nBOARD=stale\n')
+
+    def test_recording_the_install_keeps_the_line(self):
+        text = self.record(1, '', 'BOARD=2026.11\n')
+        self.assertTrue(text.startswith('VERSION=9.9.9\n'))
+        self.assertTrue(text.endswith('BOARD=2026.11\n'))
+        self.assertEqual(text.count('BOARD='), 1)
+
+    def test_a_run_that_skips_the_hardware_keeps_what_was_there(self):
+        self.assertTrue(self.record(0, '2027.01', '').endswith('BOARD=2027.01\n'))
+
+    def test_no_line_on_a_pi_that_never_had_the_hardware(self):
+        self.assertNotIn('BOARD', self.record(0, '', ''))
+
+    def test_overlay_is_compiled_but_never_put_in_config_txt(self):
+        self.assertIn('compile_overlay maclock-2027', SETUP)
+        self.assertNotIn('dtoverlay=maclock-2027', SETUP)
+
+
 if __name__ == '__main__':
     unittest.main()

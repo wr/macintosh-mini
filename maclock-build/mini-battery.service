@@ -1,0 +1,14 @@
+[Unit]
+Description=Macintosh Mini: battery level (rev 2027.01 main board)
+Wants=mini-board.service
+After=mini-board.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/bin/mini_battery.py
+# Ends at once, cleanly, on boards with no gauge.
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

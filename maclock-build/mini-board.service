@@ -1,0 +1,21 @@
+[Unit]
+Description=Macintosh Mini: which main board is fitted
+# Decides which pins the dial and buttons are on. brightness-control starts
+# before sysinit.target, so this does as well, but it is not ordered before
+# it: the backlight must not wait. brightness_control.py lights the screen,
+# then waits for this answer before it opens the dial. On the boards before
+# rev 2027.01 this reads three pins and is done.
+DefaultDependencies=no
+After=local-fs.target systemd-udevd.service
+Before=button-handler.service mini-battery.service sysinit.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 /usr/local/bin/mini_board.py
+# The helpers go ahead on the old pins if this never answers.
+TimeoutStartSec=15
+
+[Install]
+WantedBy=sysinit.target

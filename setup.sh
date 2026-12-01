@@ -713,6 +713,7 @@ INSTALLED_EMULATOR=$(state_get EMULATOR)
 INSTALLED_PERF=$(state_get PERF)
 INSTALLED_BLUETOOTH=$(state_get BLUETOOTH)
 INSTALLED_AUDIO_GATE=$(state_get AUDIO_GATE)
+INSTALLED_BOARD=$(state_get BOARD)
 # 1.10.0 put the audio gate on every Mac with the Maclock hardware and recorded
 # nothing, so go by whether it's switched on.
 [[ -z $INSTALLED_AUDIO_GATE ]] && systemctl is-enabled --quiet audio-gate.service 2>/dev/null \
@@ -1682,6 +1683,11 @@ if [[ $INSTALL_MACLOCK -eq 1 ]]; then
     compile_overlay waveshare-28dpi-3b-4b-notouch
   run "[maclock] Compiling audio-pin overlay" \
     compile_overlay audremap-pin19
+  # For the rev 2027.01 main board. Only compiled here: mini_board.py loads it
+  # at start-up, and only when it finds that board. It must never go in
+  # config.txt, because on older boards its pins are the dial and a button.
+  run "[maclock] Compiling the rev 2027.01 board's overlay" \
+    compile_overlay maclock-2027
 
   patch_config() {
     local f=/boot/firmware/config.txt
@@ -1760,24 +1766,53 @@ LON=$lon
 EOF
   }
 
+  # BOARD in $INSTALL_STATE tells mini_board.py which main board to expect:
+  # auto (look for the rev 2027.01 interposer's pull-ups), 2026.11 (any older
+  # board: check nothing) or 2027.01 (that board wired by hand). $1 is the
+  # line an earlier install left, $2 is 1 if the Maclock hardware was already
+  # set up. A Mini set up before rev 2027.01 existed can only have an older
+  # board, so it is pinned and never checked; a new install is checked.
+  board_setting() {
+    case $1 in
+      auto|2026.11|2027.01) echo "$1" ;;
+      *) if [[ $2 == 1 ]]; then echo 2026.11; else echo auto; fi ;;
+    esac
+  }
+  BOARD=$(board_setting "$INSTALLED_BOARD" "${INSTALLED_MACLOCK:-0}")
+
+  # mini_board.py reads the line as soon as its service starts, which is
+  # before the install is recorded, so put it in place now.
+  write_board_setting() {
+    { grep -v '^BOARD=' "$INSTALL_STATE" 2>/dev/null || true
+      printf 'BOARD=%s\n' "$BOARD"
+    } | sudo tee "$INSTALL_STATE.new" >/dev/null || return $?
+    sudo mv "$INSTALL_STATE.new" "$INSTALL_STATE"
+  }
+
   install_gpio_helpers() {
     curl -fL --retry 3 -o /tmp/night_schedule.py "$REPO_RAW/maclock-build/night_schedule.py" || return $?
     sudo install -m644 /tmp/night_schedule.py /usr/local/bin/night_schedule.py || return $?
-    for f in brightness_control.py button_handler.py; do
+    for f in mini_board.py mini_battery.py brightness_control.py button_handler.py; do
       curl -fL --retry 3 -o "/tmp/$f" "$REPO_RAW/maclock-build/$f" || return $?
       sudo install -m755 "/tmp/$f" "/usr/local/bin/$f" || return $?
     done
-    for f in brightness-control.service button-handler.service; do
+    for f in mini-board.service mini-battery.service \
+             brightness-control.service button-handler.service; do
       curl -fL --retry 3 -o "/tmp/$f" "$REPO_RAW/maclock-build/$f" || return $?
       sudo install -m644 "/tmp/$f" "/etc/systemd/system/$f" || return $?
     done
     write_night_conf || return $?
+    write_board_setting || return $?
     sudo systemctl daemon-reload
     # reenable, not enable: the unit moved from multi-user.target to
     # sysinit.target, and plain enable only adds the new symlink.
     sudo systemctl reenable brightness-control.service button-handler.service
+    sudo systemctl enable mini-board.service mini-battery.service
+    # The board check first: the helpers ask it which pins to use.
+    sudo systemctl restart mini-board.service
     # restart, not start: on an update the old script is still running
-    sudo systemctl restart brightness-control.service button-handler.service
+    sudo systemctl restart brightness-control.service button-handler.service \
+      mini-battery.service
   }
 
   run "[maclock] Installing GPIO helpers + systemd units" install_gpio_helpers
@@ -2407,6 +2442,10 @@ record_install() {
   printf 'VERSION=%s\nMACLOCK=%s\nEMULATOR=%s\nPERF=%s\nBLUETOOTH=%s\nAUDIO_GATE=%s\n' \
     "$VERSION" "$maclock" "$emulator" "${PERF:-0}" "$BLUETOOTH" "$AUDIO_GATE" \
     | sudo tee "$INSTALL_STATE" >/dev/null
+  # Which main board to expect (see board_setting). Kept when this run didn't
+  # touch the Maclock hardware; absent on a Pi that has never had it.
+  local board=${BOARD:-$INSTALLED_BOARD}
+  [[ -z $board ]] || printf 'BOARD=%s\n' "$board" | sudo tee -a "$INSTALL_STATE" >/dev/null
 }
 run "Recording the install" record_install
 

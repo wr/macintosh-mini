@@ -124,6 +124,40 @@ EOF
 sudo chmod 755 /usr/local/bin/sheepshaver-restart.sh /usr/local/bin/macintosh-quit.sh
 ```
 
+### Rev 2027.01 main board
+
+On the rev 2027.01 main board the dial and buttons are not on the Pi's pins. They are on an input chip (a TCA9554) on the main board, next to a battery gauge (a MAX17048), and the Pi reads both over a software I²C bus on GPIO 10 (data) and GPIO 11 (clock), with the chip's interrupt line on GPIO 27. On the older boards those same three pins are the dial and the right button, so the software has to know which board it has before it touches them.
+
+- [`mini_board.py`](./mini_board.py) works that out once at start-up. With the Pi's pull-downs on, it reads the three pins: the 2027.01 interposer has pull-up resistors on all of them and the older boards have none, so all three high means the new board. Anything else is an older board, and nothing more happens. Only on the new board does it load [`maclock-2027.dts`](./maclock-2027.dts), which sets up the bus and the kernel's driver for the input chip, and write the answer to `/run/maclock/board`.
+- The two helpers above read that file. Unless it says `2027.01`, and the input chip opens, they use the Pi's own pins as before.
+- [`mini_battery.py`](./mini_battery.py) runs on the new board only and writes the battery's charge, its voltage, and whether it is charging or full to `/run/maclock/battery`. Nothing shows it yet.
+
+To set it up by hand (older boards don't need any of this):
+
+```bash
+for f in mini_board.py mini_battery.py maclock-2027.dts; do
+  curl -fL -o "$f" "https://raw.githubusercontent.com/wr/macintosh-mini/main/maclock-build/$f"
+done
+sudo install -m755 mini_board.py mini_battery.py /usr/local/bin/
+sudo apt-get install -y device-tree-compiler
+dtc -q -I dts -O dtb -o maclock-2027.dtbo maclock-2027.dts
+sudo install -m644 maclock-2027.dtbo /boot/firmware/overlays/
+```
+
+Don't add the overlay to `config.txt`: `mini_board.py` loads it, and only when it finds the board.
+
+A `BOARD` line in `/etc/macintosh-mini.conf` overrides the check:
+
+| Line | Meaning |
+|---|---|
+| `BOARD=auto`, or no line | Check for the interposer's pull-ups, as above. New installs get this. |
+| `BOARD=2026.11` | An older board: check nothing. The installer writes this when it updates a Mini that was set up before the rev 2027.01 board existed. |
+| `BOARD=2027.01` | A rev 2027.01 board wired to the Pi by hand, without the interposer's resistors. Skips the pull-up check and leaves the Pi's own pull-ups on. |
+
+If you fit a rev 2027.01 board in a Mini that was already set up, change its line to `BOARD=auto` and restart. If you wire a rev 2027.01 board by hand, fit the three resistors the interposer has (2.2 kΩ from GPIO 10 and from GPIO 11 to 3.3 V, 10 kΩ from GPIO 27 to 3.3 V): the Pi's own pull-ups are much weaker and haven't been tried on this bus.
+
+None of this has run on a rev 2027.01 board yet. None had been built when it was written.
+
 ---
 
 ## 3. Systemd services
@@ -139,6 +173,18 @@ sudo install -m644 button-handler.service     /etc/systemd/system/button-handler
 
 sudo systemctl daemon-reload
 sudo systemctl enable --now brightness-control button-handler
+```
+
+For a rev 2027.01 main board, add [`mini-board.service`](./mini-board.service) and [`mini-battery.service`](./mini-battery.service) the same way, and enable them before the other two:
+
+```bash
+for f in mini-board.service mini-battery.service; do
+  curl -fL -o "$f" "https://raw.githubusercontent.com/wr/macintosh-mini/main/maclock-build/$f"
+  sudo install -m644 "$f" "/etc/systemd/system/$f"
+done
+sudo systemctl daemon-reload
+sudo systemctl enable --now mini-board mini-battery
+sudo systemctl restart brightness-control button-handler
 ```
 
 ### Night dimming (optional)

@@ -9,6 +9,9 @@
 # Button 1: GPIO 27 (Pin 13)
 # Button 2: GPIO 26 (Pin 37)
 #
+# On a rev 2027.01 main board the buttons are on its input chip instead
+# (SW1 on P3, SW2 on P2). mini_board.py says which board this is.
+#
 # Edit the COMMANDS / DOUBLE_COMMANDS / HOLD_COMMANDS dicts below to set what
 # each button does.
 #
@@ -27,6 +30,11 @@ try:
 except ImportError:
     print('lgpio not found. Install: sudo apt-get install python3-lgpio')
     sys.exit(1)
+
+try:
+    import mini_board
+except ImportError:     # an install from before rev 2027.01: the Pi's pins
+    mini_board = None
 
 # --- Config ---
 BTN1_PIN = 27
@@ -161,26 +169,51 @@ def dispatch(actions):
         run(command_for(gpio, action, os.path.exists(SETUP_REQUESTED)))
 
 
+def open_buttons(lg, board=mini_board):
+    """Where the buttons are: (gpiochip handle, {button: line}, pull flag).
+
+    The Pi's own pins with its pull-ups, unless mini_board.py found a rev
+    2027.01 board and its input chip opens. Any doubt means the Pi's pins.
+    """
+    if board is not None and board.answer() == board.NEW:
+        try:
+            found = board.find_chip(lg)
+        except Exception as e:
+            found = None
+            print(f'Input chip: {e}', flush=True)
+        if found is not None:
+            return (found[0],
+                    {BTN1_PIN: board.LINE_SW1, BTN2_PIN: board.LINE_SW2}, 0)
+        print("Rev 2027.01 board, but its input chip won't open; "
+              "trying the Pi's own pins", flush=True)
+    return (lg.gpiochip_open(0),
+            {BTN1_PIN: BTN1_PIN, BTN2_PIN: BTN2_PIN}, lg.SET_PULL_UP)
+
+
 def main():
-    h = lgpio.gpiochip_open(0)
+    h, lines, pull = open_buttons(lgpio)
+    button_on = {line: button for button, line in lines.items()}
     logic = ButtonLogic()
 
-    def on_press(chip, gpio, level, tick):
+    def on_press(chip, line, level, tick):
         # level: 0=falling (button down with pull-up), 1=rising, 2=watchdog timeout
         if level != 0:
             return
+        gpio = button_on[line]
         with lock:
             actions = logic.press(gpio, time.monotonic())
         dispatch(actions)
 
-    # Claim with falling-edge alerts and pull-up
-    lgpio.gpio_claim_alert(h, BTN1_PIN, lgpio.FALLING_EDGE, lgpio.SET_PULL_UP)
-    lgpio.gpio_claim_alert(h, BTN2_PIN, lgpio.FALLING_EDGE, lgpio.SET_PULL_UP)
+    # Claim with falling-edge alerts, and the Pi's pull-up on its own pins.
+    # The input chip has pull-ups of its own.
+    callbacks = []
+    for line in lines.values():
+        lgpio.gpio_claim_alert(h, line, lgpio.FALLING_EDGE, pull)
+        callbacks.append(lgpio.callback(h, line, lgpio.FALLING_EDGE, on_press))
 
-    cb1 = lgpio.callback(h, BTN1_PIN, lgpio.FALLING_EDGE, on_press)
-    cb2 = lgpio.callback(h, BTN2_PIN, lgpio.FALLING_EDGE, on_press)
-
-    print(f'Button handler running. BTN1=GPIO{BTN1_PIN}, BTN2=GPIO{BTN2_PIN}', flush=True)
+    where = ('GPIO' if pull else 'input chip line ')
+    print(f'Button handler running. BTN1={where}{lines[BTN1_PIN]}, '
+          f'BTN2={where}{lines[BTN2_PIN]}', flush=True)
 
     stop = threading.Event()
 
@@ -196,7 +229,7 @@ def main():
                 for gpio, is_down in list(logic.down.items()):
                     if not is_down:
                         continue
-                    if lgpio.gpio_read(h, gpio) == 1:
+                    if lgpio.gpio_read(h, lines[gpio]) == 1:
                         ups[gpio] = ups.get(gpio, 0) + 1
                         if ups[gpio] >= 2:
                             ups[gpio] = 0
@@ -218,8 +251,8 @@ def main():
     try:
         stop.wait()
     finally:
-        cb1.cancel()
-        cb2.cancel()
+        for cb in callbacks:
+            cb.cancel()
         lgpio.gpiochip_close(h)
 
 
