@@ -110,10 +110,20 @@ SETTLE_S = 0.12         # still for this long, the whole screen is read to be su
 STRETCH = 48            # pixels of the window looked for in the emulator's memory
 AFTER_INPUT_S = 0.25    # after the mouse or a key, the memory is read without waiting to be told
 CHECK_S = 3             # how often the memory is checked against the window
-FIND_S = 5              # how often the memory is looked for when it wasn't found
+FIND_S = 5              # how often the memory is looked for when it wasn't found...
+FIND_SOON_S = 0.3       # ...but this often just after it was lost...
+FIND_SOON_FOR_S = 4     # ...for this long: Mac OS takes a second or two to change its colours
+BIG_CHECK_S = 1         # a redraw from the top is checked against the window this often...
+BIG_CHECKS = 4          # ...or this many times in a row
+BUSY = 24               # a row of the window with this many changes of colour along it says something
+SETTLING_S = 0.1        # Mac OS goes on setting its palette a moment after it changes its colours:
+SETTLING_FOR_S = 2      # the memory is checked this often, for this long, after it does
+DOUBT_S = 0.05          # a screen that didn't match is held back and checked again this often...
+DOUBT_FOR_S = 0.15      # ...for this long, and then the memory is looked for afresh
 # What the reader's first byte says about the pixels: (bits, flags) for the page
 KINDS = {b'F': (32, 0), b'G': (16, 0), b'H': (32, 4), b'1': (1, 0), b'2': (2, 0), b'4': (4, 0), b'8': (8, 0)}
 INDEXED = (b'8', b'4', b'2', b'1')
+COARSE = bytes(c >> 5 for c in range(256))
 QUIET_S = 2             # say "." when nothing has been sent for this long
 WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 MOST_TEXT = 128 * 1024  # of one message from a page
@@ -321,7 +331,8 @@ def changed_runs(old, new, row, height):
     if old == new:
         return []
     runs, start = [], None
-    old, new = memoryview(old), memoryview(new)     # rows compared where they are, not copied out
+    # (Each row copied out to compare: comparing them where they are, as memoryviews,
+    # goes a byte at a time, which at millions of colours took a Pi Zero 2 W 50 ms)
     for y in range(height):
         if old[y * row:(y + 1) * row] != new[y * row:(y + 1) * row]:
             if start is None:
@@ -510,6 +521,45 @@ def rows_differ(memory, y, pixels, width):
     return sum(1 for i in range(0, width * size, size) if mine[i:i + size] != theirs[i:i + size])
 
 
+def screen_fits(fd, address, kind, width, lines):
+    """Whether memory at `address` could be the screen kept as `kind`,
+    going by some busy rows of the window ([(row, its pixels)]). For a
+    screen of numbers in a palette: whether each number is always the same
+    colour."""
+    bits = KINDS[kind][0]
+    row = width * bits // 8
+    limit = width // 64     # the Mac may draw a little between the window being read and this
+    pairs = {}
+    for y, pixels in lines:
+        try:
+            data = os.pread(fd, row, address + y * row)
+        except OSError:
+            return False
+        if len(data) != row:
+            return False
+        if kind == b'G':
+            theirs = mac_pixels(kind, pixels)
+            wrong = sum(1 for i in range(0, row, 2) if data[i:i + 2] != theirs[i:i + 2])
+        elif kind == b'H':
+            theirs = mac_pixels(kind, pixels)
+            wrong = sum(1 for i in range(0, row, 4)
+                        if any(abs(data[i + c] - theirs[i + c]) > 8 for c in (1, 2, 3)))
+        else:
+            strands = pixel_numbers(data, bits)
+            per = 8 // bits
+            wrong = 0
+            for x in range(width):
+                at = x * 4
+                c = pairs.setdefault(strands[x % per][x // per], pixels[at:at + 3])
+                if abs(c[0] - pixels[at]) > 40 or abs(c[1] - pixels[at + 1]) > 40 or abs(c[2] - pixels[at + 2]) > 40:
+                    wrong += 1
+                    if wrong > limit:
+                        return False
+        if wrong > limit:
+            return False
+    return True
+
+
 def close_enough(memory, shot, row, width, height):
     """Whether three rows of the memory are the window's, but for a few
     pixels the Mac may have drawn between the two being read."""
@@ -562,28 +612,31 @@ def find_mac_memory(display, pid=None, proc='/proc', thorough=True):
         fd = os.open(f'{proc}/{pid}/mem', os.O_RDONLY)
     except OSError:
         return None
-    def coarse(pixels):
-        """Colours to the nearest eighth: at 256 colours or fewer the window's
-        aren't exact (white comes out as several near-whites on a Pi)."""
-        return [bytes(c >> 5 for c in pixels[i:i + 3]) for i in range(0, len(pixels), 4)]
-    colours = coarse(stretch)
+    def each(pixels):
+        return [pixels[i:i + 3] for i in range(0, len(pixels), 4)]
+    colours = each(stretch)
+
+    def alike(a, b):
+        """At 256 colours or fewer the window's colours aren't exact on a Pi:
+        white comes out as several near-whites."""
+        return abs(a[0] - b[0]) <= 40 and abs(a[1] - b[1]) <= 40 and abs(a[2] - b[2]) <= 40
 
     def spread(data, bits):
         strands = pixel_numbers(data, bits)
         per = 8 // bits
         return [strands[i % per][i // per] for i in range(len(data) * per)]
 
-    def agree(numbers, pixels, pairs, both_ways):
+    def agree(numbers, pixels, pairs, exactly):
         """Whether memory's numbers and the window's colours go together: the
-        same number always the same colour and, along the stretch, each
-        colour one number. Over whole rows two numbers may look alike, and
-        a few pixels may differ: the Mac can be drawing (a screen saver)
-        between the window being read and the memory."""
+        same number always the same colour, or near enough. (Not each colour
+        one number: a ramp of colours has neighbours that look alike.) Over
+        whole rows a few pixels may differ: the Mac can be drawing (a screen
+        saver) between the window being read and the memory."""
         wrong = 0
         for n, colour in zip(numbers, pixels):
-            if pairs.setdefault(n, colour) != colour or (both_ways and pairs.setdefault(colour, n) != n):
+            if not alike(pairs.setdefault(n, colour), colour):
                 wrong += 1
-                if both_ways or wrong > len(pixels) // 16:
+                if exactly or wrong > len(pixels) // 16:
                     return False
         return True
 
@@ -596,14 +649,15 @@ def find_mac_memory(display, pid=None, proc='/proc', thorough=True):
         # (Its numbers, not its bytes: a black-and-white desktop's pattern is the same byte over and over)
         if len(set(numbers)) < 2 or not agree(numbers, colours, pairs, True):
             return False
-        pairs = {n: c for n, c in pairs.items() if isinstance(n, int)}
+        if all(alike(c, colours[0]) for c in pairs.values()):
+            return False        # numbers that change where the colour doesn't: not a picture of this
         row_bytes = width * bits // 8
         for other in (height // 5, height // 2, height * 4 // 5):
             try:
                 line = os.pread(fd, row_bytes, address + other * row_bytes)
             except OSError:
                 return False
-            seen = coarse(shot[other * row:other * row + width * 4])
+            seen = each(shot[other * row:other * row + width * 4])
             if len(line) != row_bytes or not agree(spread(line, bits), seen, pairs, False):
                 return False
         return True
@@ -684,6 +738,7 @@ class Reading:
         self.memory = None      # a MacMemory, while the screen is read from there
         self.strikes = 0
         self.palette_news = False   # the palette has been learnt or relearnt: the pages need it
+        self.sure = False
 
     @property
     def kind(self):
@@ -733,23 +788,77 @@ class Reading:
         self.frame, self.row = bytearray(data), row
         return runs
 
-    def memory_still_right(self):
-        """Compares a few rows of the memory with the window, but for a few
-        pixels the Mac may have drawn between the two reads. Three wrong in
-        a row and the memory isn't the screen any more."""
+    def kind_now(self):
+        """How the screen is kept where the memory is, going by the window:
+        Mac OS set to another number of colours keeps it in the same place
+        another way. None when there's no telling (a plain screen, or one
+        that's moving). Of two that fit, the one with fewer bytes: a screen
+        that now takes less room leaves the old one's lower rows as they
+        were, and those still look like the window."""
+        width, height = self.display.size
+        lines = []
+        for i in range(1, 9):
+            y = height * i // 9
+            got = self.display.rows(y, 1)
+            if got is None:
+                return None
+            pixels = got[1][:width * 4]
+            coarse = pixels.translate(COARSE)       # (near-whites are one white)
+            changes = sum(1 for at in range(4, width * 4, 4) if coarse[at:at + 3] != coarse[at - 4:at - 1])
+            if changes >= BUSY:
+                lines.append((changes, y, pixels))
+        lines.sort(reverse=True)
+        if len(lines) < 2:
+            return None
+        lines = [(y, pixels) for _, y, pixels in lines[:3]]
+        for kind in (b'1', b'2', b'4', b'8', b'G', b'H'):
+            if screen_fits(self.memory.fd, self.memory.address, kind, width, lines):
+                return kind
+        return None
+
+    def kept_another_way(self):
+        """The kind the screen is kept as now, if that's no longer the kind
+        it's being read as; otherwise None."""
+        kind = self.kind_now()
+        self.sure = kind == self.memory.kind      # the window says it's still this kind
+        if kind is None or self.sure:
+            return None
+        # One that takes more room can be those old lower rows: only if this one is wrong
+        if KINDS[kind][0] > KINDS[self.memory.kind][0] and self.matches():
+            return None
+        return kind
+
+    def switch(self, kind):
+        """Reads the screen from the same place, kept as `kind`."""
+        old = self.memory
+        memory = MacMemory(os.dup(old.fd), old.address, self.display.size[0] * KINDS[kind][0] // 8, kind)
+        self.attach(memory)
+        if memory.bits:
+            self.relearn()
+
+    def matches(self):
+        """Whether a few rows of the memory are the window's, but for a few
+        pixels the Mac may have drawn between the two reads."""
         width, height = self.display.size
         for y in (height // 5, height // 2, height * 4 // 5):
             got = self.display.rows(y, 1)
             wrong = None if got is None else rows_differ(self.memory, y, got[1], width)
             if wrong is None or wrong > width // 16:
-                self.strikes += 1
-                if self.memory.bits and self.strikes < 3:
-                    # Perhaps Mac OS changed its palette: forget it and learn it again
-                    self.memory.known.clear()
-                    self.relearn()
-                return self.strikes < 3
-        self.strikes = 0
+                return False
         return True
+
+    def memory_still_right(self):
+        """Checks the memory against the window. Three wrong in a row and
+        the memory isn't the screen any more."""
+        if self.matches():
+            self.strikes = 0
+            return True
+        self.strikes += 1
+        if self.memory.bits and self.strikes < 3:
+            # Perhaps Mac OS changed its palette: forget it and learn it again
+            self.memory.known.clear()
+            self.relearn()
+        return self.strikes < 3
 
     def _band(self, y, count):
         """Reads `count` rows from y into the frame; the runs that changed."""
@@ -814,6 +923,10 @@ def reader_main(display=None, fd_in=0, fd_out=1, clock=time.monotonic, find=None
     full = True             # a page wants the whole screen
     find_at = 0.0           # when to look for the screen in the emulator's memory
     check_at = 0.0          # when to check it against the window
+    soon_until = 0.0        # until when it's looked for often
+    checks, checks_at = BIG_CHECKS, 0.0     # how many of those checks are left, and as of when
+    doubt = None            # since when the memory hasn't looked like the window: nothing is sent
+    settled_at = 0.0        # until when Mac OS may still be changing its colours
 
     def write(data):
         data = memoryview(data)
@@ -853,6 +966,10 @@ def reader_main(display=None, fd_in=0, fd_out=1, clock=time.monotonic, find=None
                 wait = max(0.0, settle - now)
             else:
                 wait = 2.0
+            if doubt is not None:
+                wait = max(0.0, check_at - now)
+            elif told is not None:      # the next look for the memory, or at it
+                wait = min(wait, max(0.0, (find_at if reading.memory is None else check_at) - now))
         ready, _, _ = select.select(watch, [], [], wait)
         if fd_in in ready:
             more = os.read(fd_in, 4096)
@@ -889,34 +1006,64 @@ def reader_main(display=None, fd_in=0, fd_out=1, clock=time.monotonic, find=None
                 continue
             reading.attach(None)
             full, drew, fresh, settle, find_at = True, False, False, None, now
+            soon_until, doubt = now + FIND_SOON_FOR_S, None
         told = display.fileno()
-        if reading.memory is None and told is not None and now >= find_at:
+        if display.drew():
+            drew = fresh = True
+        if doubt is not None:
+            # Most of the screen changed at once and wasn't what the window shows. Mac OS
+            # set to another number of colours does that: its screen is in memory another
+            # way, and what's read the old way is nonsense. Or the window is a moment behind
+            if now < check_at:
+                continue
+            other = reading.kept_another_way()
+            if other is not None:
+                reading.switch(other)
+                doubt, full, check_at = None, True, clock() + SETTLING_S
+                settled_at = clock() + (SETTLING_FOR_S if reading.memory.bits else 0)
+            elif reading.matches():
+                doubt, full, check_at = None, True, now + CHECK_S
+            elif now - doubt < DOUBT_FOR_S:
+                check_at = now + DOUBT_S
+                continue
+            else:
+                # Look for it afresh, and until it's found the window is the screen
+                reading.attach(find(display, thorough=False))
+                doubt, full, check_at = None, True, clock() + CHECK_S
+                soon_until = clock() + FIND_SOON_FOR_S
+                find_at = clock() + FIND_SOON_S
+        elif reading.memory is None and told is not None and now >= find_at:
             # (Without telling when the Mac draws there's no good moment to read memory)
-            find_at = now + FIND_S
             # Only where the system lists a piece of memory beginning, which is quick. (Looking
             # through all of the emulator's memory takes a Pi Zero 2 W over ten seconds, and
-            # the pages would wait for it.) A miss is tried again in a few seconds.
+            # the pages would wait for it.) A miss is tried again: soon at first, as when
+            # Mac OS is still changing its colours, then every few seconds.
             found = find(display, thorough=False)
+            find_at = clock() + (FIND_SOON_S if clock() < soon_until else FIND_S)
             if found is not None:
                 reading.attach(found)
                 full, check_at = True, clock() + CHECK_S
         elif reading.memory is not None and now >= check_at:
-            check_at = now + CHECK_S
-            right = reading.memory_still_right()
-            if reading.strikes:
-                # It didn't match. Mac OS set to another number of colours puts the screen
-                # in memory another way: look again before giving the memory up
-                found = find(display, thorough=False)
-                if found is not None:
-                    reading.attach(found)
-                    full = True
-                elif not right:
-                    reading.attach(None)
-                    full, find_at = True, now + FIND_S
-                else:
-                    check_at = now + 1      # not sure yet: look again soon
-        if display.drew():
-            drew = fresh = True
+            settling = now < settled_at
+            check_at = now + (SETTLING_S if settling else CHECK_S)
+            other = reading.kept_another_way()
+            if other is not None:
+                reading.switch(other)
+                full, check_at = True, clock() + SETTLING_S
+                settled_at = clock() + (SETTLING_FOR_S if reading.memory.bits else 0)
+            elif reading.sure and not reading.memory.bits:
+                reading.strikes = 0     # the window says so, and there's no palette to have changed
+            elif not reading.memory_still_right():
+                # Three times it wasn't what the window shows: the emulator has put its screen
+                # somewhere else. The window is the screen until it's found
+                reading.attach(find(display, thorough=False))
+                full = True
+                if reading.memory is None:
+                    soon_until = clock() + FIND_SOON_FOR_S
+                    find_at = clock() + FIND_SOON_S
+            elif reading.strikes and not settling:
+                check_at = now + 1      # not sure yet: look again soon
+        had = reading.memory
         try:
             if full or reading.frame is None:
                 reading.frame = None            # a page wants it all
@@ -936,6 +1083,28 @@ def reader_main(display=None, fd_in=0, fd_out=1, clock=time.monotonic, find=None
                     continue
                 runs = reading.everything()
                 whole = clock()
+                # Mac OS set to another number of colours draws its whole screen again, from the
+                # top: at fewer colours that's only the first rows of what's read here, and at
+                # more it's all of them. Either way what was just read is nonsense
+                if reading.memory is not None and runs and (
+                        runs[0][0] == 0 or sum(n for _, n in runs) * 2 >= display.size[1]):
+                    checks = min(BIG_CHECKS, checks + (now - checks_at) / BIG_CHECK_S)
+                    checks_at = now
+                    if checks >= 1:
+                        checks -= 1
+                        other = reading.kept_another_way()
+                        if other is not None:
+                            reading.switch(other)       # not sent: all of it goes, read the new way
+                            full, check_at = True, clock() + SETTLING_S
+                            settled_at = clock() + (SETTLING_FOR_S if reading.memory.bits else 0)
+                            drew = fresh = False
+                            continue
+                        if not reading.sure and not reading.matches():
+                            # Not sent either: it may be nonsense. All of it goes once that's settled
+                            doubt, check_at = now, now + DOUBT_S
+                            reading.frame = None
+                            drew = fresh = False
+                            continue
             elif drew and now - whole >= every:
                 runs = reading.everything()
                 whole, settle = clock(), clock() + SETTLE_S
@@ -954,6 +1123,10 @@ def reader_main(display=None, fd_in=0, fd_out=1, clock=time.monotonic, find=None
             else:
                 continue
             drew = fresh = False
+            if had is not None and reading.memory is None:
+                # The memory couldn't be read: the emulator moved its screen. Look for it
+                soon_until = clock() + FIND_SOON_FOR_S
+                find_at = clock() + DOUBT_S
             if runs is None:
                 continue        # the window went: it's looked for again
             send(runs)
@@ -1106,17 +1279,14 @@ class Screen:
 
     def take_palette(self, palette):
         """The palette for a screen kept as numbers; every page needs it
-        before its next rows."""
+        before its next rows. Those are on their way: the reader sends the
+        whole screen after a palette, since the same numbers are other
+        colours now. (Sending what's here already would show the screen of
+        a moment ago in the new colours.)"""
         if len(palette) != 768:
             return
         with self.lock:
             self.palette, self.palette_no = palette, self.palette_no + 1
-            pages = list(self.pages)
-            rows = set(range(self.height))
-        for page in pages:      # and every row, since the same numbers are other colours now
-            with page.wake:
-                page.dirty |= rows
-                page.wake.notify()
 
     def take(self, body, kind=b'F'):
         """What the reader read: the rows that changed go into the frame, and
