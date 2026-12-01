@@ -1,4 +1,4 @@
-<h1 align="center"><img width="50" alt="happy macs" align="center" src="https://github.com/user-attachments/assets/cb2fd525-ec2b-48ac-8d7f-acda3212f89b" /> Macintosh Mini: turn a Maclock into a working vintage Mac</h1>
+<h1 align="center">Macintosh Mini: turn a Maclock into a working vintage Mac</h1>
 
 <p align="center">
   <a href="https://wells.ee/projects/macintosh-mini/?ref=gh-macintosh-mini">Build guide</a> ⬪
