@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The Mac's screen on the settings page (mac_screen.py has the other side).
 // The Macintosh Mini ESP32's main/web_screen.js, with what the Pi needs: its
-// screen comes as 32 bits a pixel, and System Stats has no Mac OS memory to show,
+// screen can come as 32 bits a pixel (two layouts), and System Stats has no Mac OS memory to show,
 // no Wi-Fi radio version, and a Mac that may not be a 680x0. All harmless on the ESP32.
 // The screen only watches until it's clicked; then the mouse and keys go to
 // the Mac. Keys go as USB key codes, which the Mini turns into Mac keys.
@@ -94,7 +94,7 @@
     for (i = 0; i < n; i++) {
       var y0 = runs[i][0], c = runs[i][1];
       top = Math.min(top, y0); bottom = Math.max(bottom, y0 + c - 1);
-      for (y = y0; y < y0 + c; y++, o += rb) row(d, o, flags & 2 ? 565 : bits, y * W * 4);
+      for (y = y0; y < y0 + c; y++, o += rb) row(d, o, flags & 2 ? 565 : flags & 4 ? 321 : bits, y * W * 4);
     }
     if (bottom >= top) cx.putImageData(img, 0, 0, 0, top, W, bottom - top + 1);
   }
@@ -111,6 +111,12 @@
     if (bits === 32) {	// the Pi's window: blue, green, red, then a byte to skip
       for (x = 0; x < W; x++, o += 4, p += 4) {
         px[p] = d[o + 2]; px[p + 1] = d[o + 1]; px[p + 2] = d[o]; px[p + 3] = 255;
+      }
+      return;
+    }
+    if (bits === 321) {	// the Mac's own at Millions (32 bits, flag 4): a byte to skip, then red, green, blue
+      for (x = 0; x < W; x++, o += 4, p += 4) {
+        px[p] = d[o + 1]; px[p + 1] = d[o + 2]; px[p + 2] = d[o + 3]; px[p + 3] = 255;
       }
       return;
     }

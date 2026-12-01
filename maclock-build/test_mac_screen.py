@@ -227,6 +227,134 @@ class Looking(unittest.TestCase):
         self.assertIsNone(self.r.near_pointer())
 
 
+def window_of(mac, kind):
+    """The window's pixels (blue, green, red, one to skip) for a Mac screen
+    kept as `kind`."""
+    out = bytearray()
+    step = 2 if kind == b'G' else 4
+    for i in range(0, len(mac), step):
+        if kind == b'G':
+            v = mac[i] << 8 | mac[i + 1]
+            r, g, b = (v >> 10 & 31) << 3, (v >> 5 & 31) << 3, (v & 31) << 3
+        else:
+            r, g, b = mac[i + 1], mac[i + 2], mac[i + 3]
+        out += bytes((b, g, r, 0))
+    return bytes(out)
+
+
+class FromMemory(unittest.TestCase):
+    """The Mac's screen read where the emulator keeps it."""
+
+    MW, MH = 64, 16
+
+    def mac_screen(self, kind, seed=1):
+        import random
+        rnd = random.Random(seed)
+        if kind == b'G':
+            return bytes(b for _ in range(self.MW * self.MH) for b in (rnd.randrange(128), rnd.randrange(256)))
+        return bytes(b for _ in range(self.MW * self.MH) for b in (0, rnd.randrange(256), rnd.randrange(256), rnd.randrange(256)))
+
+    def emulator(self, kind, at=0x3000, spare=4096, name='BasiliskII'):
+        """A made-up /proc with one emulator whose memory holds a Mac screen."""
+        import tempfile
+        self.mac = self.mac_screen(kind)
+        proc = tempfile.mkdtemp()
+        os.mkdir(f'{proc}/42')
+        os.mkdir(f'{proc}/self-test')       # not a number: not a program
+        with open(f'{proc}/42/comm', 'w') as f:
+            f.write(name + '\n')
+        size = len(self.mac) + spare
+        with open(f'{proc}/42/maps', 'w') as f:
+            f.write(f'00001000-00003000 r--p 00000000 00:00 0\n'              # right against it, as the Mac's memory can be
+                    f'{at:08x}-{at + 4096:08x} r--p 00000000 00:00 0\n'           # one block, listed in two pieces
+                    f'{at + 4096:08x}-{at + size:08x} rw-p 00000000 00:00 0\n'
+                    f'00900000-00a00000 rw-p 00000000 00:00 0          [heap]\n'
+                    f'00b00000-00c00000 r-xp 00000000 b3:02 77         /usr/bin/BasiliskII\n')
+        with open(f'{proc}/42/mem', 'wb') as f:
+            f.seek(at)                      # the screen starts where its block does
+            f.write(self.mac)
+            f.truncate(at + size)
+        d = FakeDisplay()
+        d.size = (self.MW, self.MH)
+        row = self.MW * 4
+        d.grab = lambda: (row, window_of(self.mac, kind))
+        d.rows = lambda y, count: (row, window_of(self.mac, kind)[y * row:(y + count) * row])
+        return proc, d, at
+
+    def test_pixels_as_the_mac_keeps_them(self):
+        self.assertEqual(ms.mac_pixels(b'G', bytes((0, 0, 255, 0, 255, 255, 255, 0))), b'\x7c\x00\x7f\xff')
+        self.assertEqual(ms.mac_pixels(b'H', bytes((1, 2, 3, 9))), bytes((0, 3, 2, 1)))
+
+    def test_where_a_screen_could_begin(self):
+        text = ('1000-2000 r--p 0 00:00 0\n2000-5000 rw-p 0 00:00 0\n6000-7000 ---p 0 00:00 0\n'
+                '7000-8000 rw-p 0 00:00 0 [heap]\n9000-a000 rw-p 0 00:00 0\n')
+        self.assertEqual(ms.anonymous_starts(text), [(0x1000, 0x4000), (0x2000, 0x3000), (0x9000, 0x1000)])
+
+    def test_found_at_thousands_and_at_millions(self):
+        real = ms.STRETCH
+        ms.STRETCH = 16
+        self.addCleanup(setattr, ms, 'STRETCH', real)
+        for kind, row in ((b'G', self.MW * 2), (b'H', self.MW * 4)):
+            proc, d, address = self.emulator(kind)
+            m = ms.find_mac_memory(d, proc=proc)
+            self.assertIsNotNone(m, kind)
+            self.assertEqual((m.address, m.row, m.kind), (address, row, kind))
+            self.assertEqual(m.read(0, self.MH), self.mac)
+            self.assertEqual(m.read(3, 2), self.mac[3 * row:5 * row])
+            m.close()
+
+    def test_not_found(self):
+        real = ms.STRETCH
+        ms.STRETCH = 16
+        self.addCleanup(setattr, ms, 'STRETCH', real)
+        proc, d, _ = self.emulator(b'G')
+        d.grab = lambda: (self.MW * 4, bytes(self.MW * self.MH * 4))       # a black window: nothing to go by
+        self.assertIsNone(ms.find_mac_memory(d, proc=proc))
+        proc, d, _ = self.emulator(b'G')
+        other = window_of(self.mac_screen(b'G', seed=2), b'G')             # the window shows something else
+        d.grab = lambda: (self.MW * 4, other)
+        self.assertIsNone(ms.find_mac_memory(d, proc=proc))
+        proc, d, _ = self.emulator(b'G', name='bash')                      # no emulator running
+        self.assertIsNone(ms.find_mac_memory(d, proc=proc))
+        self.assertIsNone(ms.find_mac_memory(d, proc='/nonexistent'))
+
+    def reading(self, kind=b'G'):
+        real = ms.STRETCH
+        ms.STRETCH = 16
+        self.addCleanup(setattr, ms, 'STRETCH', real)
+        proc, d, address = self.emulator(kind)
+        r = ms.Reading(d)
+        r.attach(ms.find_mac_memory(d, proc=proc))
+        return proc, d, r, address
+
+    def test_the_screen_comes_from_memory_once_its_found(self):
+        proc, d, r, address = self.reading()
+        d.grab = lambda: self.fail('the window was read')
+        self.assertEqual(r.everything(), [(0, self.MH)])
+        self.assertEqual((r.kind, r.row, bytes(r.frame)), (b'G', self.MW * 2, self.mac))
+        with open(f'{proc}/42/mem', 'r+b') as f:        # the Mac draws on row 5
+            f.seek(address + 5 * self.MW * 2)
+            f.write(b'\x12\x34' * self.MW)
+        self.assertEqual(r.everything(), [(5, 1)])
+        self.assertEqual(r.everything(), [])
+
+    def test_memory_that_goes_falls_back_to_the_window(self):
+        proc, d, r, _ = self.reading()
+        r.everything()
+        os.truncate(f'{proc}/42/mem', 16)
+        self.assertEqual(r.everything(), [(0, self.MH)])        # the whole window, in its own pixels
+        self.assertEqual((r.kind, r.row), (b'F', self.MW * 4))
+        self.assertIsNone(r.memory)
+
+    def test_checked_against_the_window(self):
+        proc, d, r, address = self.reading()
+        self.assertTrue(r.memory_still_right())
+        with open(f'{proc}/42/mem', 'r+b') as f:        # the emulator put its screen somewhere else
+            f.seek(address)
+            f.write(bytes(len(self.mac)))
+        self.assertEqual([r.memory_still_right() for _ in range(3)], [True, True, False])
+
+
 class WaitingForTheMac(unittest.TestCase):
     """The reader with a display that says when the emulator has drawn."""
 
@@ -247,7 +375,8 @@ class WaitingForTheMac(unittest.TestCase):
         d.grab = lambda: (ROW, d.screens[0])
         to_r, to_w = os.pipe()
         from_r, from_w = os.pipe()
-        t = threading.Thread(target=ms.reader_main, args=(d, to_r, from_w), daemon=True)
+        t = threading.Thread(target=ms.reader_main, args=(d, to_r, from_w),
+                             kwargs={'find': lambda display: None}, daemon=True)
         t.start()
         os.write(to_w, b'rate 30\n')
         time.sleep(0.3)                 # the whole screen has gone out, and it's still
