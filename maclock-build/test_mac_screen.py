@@ -776,6 +776,55 @@ class Sharing(unittest.TestCase):
         self.s.close(b)
         self.assertTrue(self.readers[0].ended)
 
+    def test_a_reader_that_goes_is_run_again_while_a_page_is_open(self):
+        # The Mac restarting takes the reader's display away, and the page stays
+        class Gone(FakeReader.Out):
+            def readinto(self, view):
+                return 0
+        first = FakeReader()
+        first.stdout = Gone()
+        ready = [first]
+        self.s.start_reader = lambda: (self.readers.append(ready.pop() if ready else FakeReader())
+                                       or self.readers[-1])
+        self.s.sleep = lambda secs: time.sleep(0.01)
+        self.open()
+        end = time.time() + 3
+        while len(self.readers) < 2 and time.time() < end:
+            time.sleep(0.01)
+        self.assertEqual(len(self.readers), 2)
+        self.assertIs(self.s.reader, self.readers[1])
+        time.sleep(0.1)
+        self.assertEqual(len(self.readers), 2)      # and only the once
+
+    def test_a_reader_that_cant_start_yet_is_tried_again(self):
+        tries = []
+
+        def start():
+            tries.append(1)
+            if len(tries) < 3:
+                return None     # no display yet
+            self.readers.append(FakeReader())
+            return self.readers[-1]
+        self.s.start_reader = start
+        self.s.sleep = lambda secs: time.sleep(0.01)
+        self.open()
+        end = time.time() + 3
+        while not self.readers and time.time() < end:
+            time.sleep(0.01)
+        self.assertEqual(len(tries), 3)
+        self.assertIs(self.s.reader, self.readers[0])
+
+    def test_no_reader_is_run_again_once_the_pages_have_gone(self):
+        tries = []
+        self.s.start_reader = lambda: tries.append(1)
+        self.s.sleep = lambda secs: time.sleep(0.01)
+        page = self.s.open(lambda data: None)
+        self.s.close(page)
+        n = len(tries)
+        time.sleep(0.1)
+        self.assertLessEqual(len(tries), n + 1)
+        self.assertFalse(self.s.trying)
+
     def test_a_new_page_is_told_it_watches_and_gets_the_whole_screen(self):
         first, _ = self.open()      # the reader is running and has read the screen
         self.frame(2)
