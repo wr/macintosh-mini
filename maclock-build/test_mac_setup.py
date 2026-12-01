@@ -7,6 +7,7 @@ Run: python3 -m unittest test_mac_setup
 NetworkManager and the system are faked; nothing here touches the network.
 """
 
+import inspect
 import json
 import os
 import subprocess
@@ -634,6 +635,27 @@ class WebServerLifetime(Base):
         web.sync()
         self.assertTrue(self.running(web))
 
+    def test_no_server_once_set_up_when_the_web_page_is_off(self):
+        # serve() leaves settings unset when the owner turned the web page off
+        self.make(saved=['Home'], rom=True)
+        web = self.make_web()
+        self.c.tick()
+        web.sync()
+        self.assertFalse(self.running(web))
+
+    def test_setup_pages_are_served_with_the_web_page_off(self):
+        self.make(saved=())
+        web = self.make_web()
+        self.c.tick()
+        web.sync()
+        self.assertTrue(self.running(web))
+
+    def test_serve_only_attaches_the_web_page_when_its_on(self):
+        src = inspect.getsource(ms.serve)
+        gate = src.index('if controller.config.web:')
+        for attr in ('controller.settings =', 'controller.disks =', 'controller.screen ='):
+            self.assertGreater(src.index(attr), gate, attr)
+
     def test_bind_failure_retried(self):
         self.make(saved=())
         calls = []
@@ -780,6 +802,16 @@ class Helpers(unittest.TestCase):
         finally:
             os.unlink(f.name)
         self.assertEqual(c, ms.Config('mac', '/home/mac', 'basilisk', '/home/mac/.basilisk_ii_prefs'))
+        self.assertTrue(c.web)      # installs before 1.14.0 wrote no WEB line, and had the page
+
+    def test_load_config_web_page_choice(self):
+        for line, web in (('WEB=1', True), ('WEB=0', False), ('WEB=', True)):
+            with tempfile.NamedTemporaryFile('w', delete=False) as f:
+                f.write(f'USER=mac\nHOME=/home/mac\nEMULATOR=basilisk\nPREFS=/p\n{line}\n')
+            try:
+                self.assertEqual(ms.load_config(f.name).web, web, line)
+            finally:
+                os.unlink(f.name)
 
 
 if __name__ == '__main__':
