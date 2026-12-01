@@ -151,9 +151,21 @@ class OlderBoards(unittest.TestCase):
         self.check_untouched(pi)
 
     def test_a_pin_in_use_is_an_older_board(self):
+        # Seen on a real 2026.11 Mini: the helpers hold the pins when the
+        # installer runs again.
         pi = FakePi(pullups=NEW_INTERPOSER, busy=(27,))
         self.assertEqual(decide(pi), mb.OLD)
         self.assertEqual(pi.commands, [])
+        self.assertEqual(pi.claimed, set())
+        for pin in (10, 11):            # the two it did get are put back
+            self.assertEqual(pi.pull[pin], 'up')
+
+    def test_unreadable_pins_are_none_not_false(self):
+        pi = FakePi(busy=mb.LINK_PINS)
+        self.assertIsNone(mb.has_pullups(pi, 100, pi.sleep))
+        self.assertIs(mb.has_pullups(FakePi(), 100, lambda s: None), False)
+        self.assertIs(mb.has_pullups(FakePi(pullups=NEW_INTERPOSER), 100,
+                                     lambda s: None), True)
 
     def test_pinned_checks_nothing_at_all(self):
         pi = FakePi(pullups=NEW_INTERPOSER)

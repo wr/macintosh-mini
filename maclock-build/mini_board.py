@@ -147,7 +147,7 @@ def write_board(value, path=BOARD_FILE):
     os.replace(tmp, path)
 
 
-def set_pulls(lg, h, pull):
+def set_pulls(lg, h, pull, quiet=False):
     """Leave the three pins with this pull. The Pi keeps a pin's pull after
     the pin is let go, so claim, set and release."""
     for pin in LINK_PINS:
@@ -155,12 +155,14 @@ def set_pulls(lg, h, pull):
             lg.gpio_claim_input(h, pin, pull)
             lg.gpio_free(h, pin)
         except Exception as e:     # a pin someone else holds: leave it be
-            log(f'mini-board: GPIO {pin}: {e}')
+            if not quiet:
+                log(f'mini-board: GPIO {pin}: {e}')
 
 
 def has_pullups(lg, h, sleep=time.sleep):
     """Step 1: True only if all three pins read high against the Pi's
-    pull-downs, every time. Any error is a no."""
+    pull-downs, every time. False if any read low. None if they could not
+    be read at all, which the caller also treats as an older board."""
     claimed = []
     try:
         for pin in LINK_PINS:
@@ -173,8 +175,9 @@ def has_pullups(lg, h, sleep=time.sleep):
             sleep(PULL_READ_GAP_S)
         return True
     except Exception as e:
-        log(f'mini-board: could not read the pins: {e}')
-        return False
+        log(f'mini-board: could not read GPIO 10, 11 and 27 ({e}); '
+            'taking this for a board before rev 2027.01')
+        return None
     finally:
         for pin in claimed:
             try:
@@ -272,11 +275,15 @@ def decide(lg, choice, run=subprocess.run, sleep=time.sleep,
         h = lg.gpiochip_open(0)
         try:
             if choice == 'auto':
-                if not has_pullups(lg, h, sleep):
+                found = has_pullups(lg, h, sleep)
+                if not found:
                     # Put the pins back as the dial and button expect them.
-                    set_pulls(lg, h, lg.SET_PULL_UP)
-                    log('mini-board: no pull-ups on GPIO 10, 11 and 27: '
-                        'a board before rev 2027.01')
+                    # Unreadable usually means the helpers already hold
+                    # them, as on an installer re-run: nothing to put back.
+                    set_pulls(lg, h, lg.SET_PULL_UP, quiet=found is None)
+                    if found is False:
+                        log('mini-board: no pull-ups on GPIO 10, 11 and 27: '
+                            'a board before rev 2027.01')
                     return OLD
                 set_pulls(lg, h, lg.SET_PULL_NONE)
                 log('mini-board: pull-ups on GPIO 10, 11 and 27: '
