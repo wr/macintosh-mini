@@ -683,7 +683,7 @@ class WebPages(unittest.TestCase):
         for f in files:
             self.assertTrue((here / f).is_file(), f)
         web = (here / 'mac_setup_web.py').read_text()
-        for f in re.findall(r"_asset\('([^']+)'\)", web) + ['mac_settings.py']:
+        for f in re.findall(r"_asset\('([^']+)'\)", web) + ['mac_settings.py', 'mac_disks.py']:
             self.assertIn(f, files)
         self.assertIn('sudo install -m644 "/tmp/$f" "/usr/local/lib/mac-setup/$f"', fn)
 
