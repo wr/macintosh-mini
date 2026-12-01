@@ -38,6 +38,7 @@
 import json
 import os
 import stat
+import sys
 import threading
 import time
 import urllib.parse
@@ -662,6 +663,8 @@ class Disks:
         """Downloads a disk from a link, by itself: the page follows the job."""
         if urllib.parse.urlsplit(url).scheme not in ('http', 'https'):
             raise DiskError("That link doesn't look right. It should start with http:// or https://.")
+        # A link pasted with a space or an accent in it still works
+        url = urllib.parse.quote(url, safe="%:/?#[]@!$&'()*+,;=~")
         name = urllib.parse.unquote(urllib.parse.urlsplit(url).path.rsplit('/', 1)[-1]) or 'Disk'
         self.claim('l', name)
         (spawn or (lambda fn: threading.Thread(target=fn, daemon=True).start()))(lambda: self._fetch(url, name))
@@ -693,7 +696,8 @@ class Disks:
             if incoming:
                 incoming.abort()
             self.finish(False, str(e))
-        except Exception:   # the network, mostly
+        except Exception as e:   # the network, mostly
+            print(f'mac-setup: disk link: {type(e).__name__}: {e}', file=sys.stderr, flush=True)
             if incoming:
                 incoming.abort()
             self.finish(False, "Couldn't download that link. Check it and try again.")
