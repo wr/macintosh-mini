@@ -7,7 +7,9 @@ Run: python3 -m unittest test_mac_setup
 NetworkManager and the system are faked; nothing here touches the network.
 """
 
+import contextlib
 import inspect
+import io
 import json
 import os
 import subprocess
@@ -776,6 +778,38 @@ class NMJoin(unittest.TestCase):
         connect = next(i for i, c in enumerate(calls) if c[:2] == ['nmcli', '--wait'])
         self.assertLess(connect, delete_old)
         self.assertIn(['nmcli', 'connection', 'modify', ms.NEW_CON, 'connection.id', 'Home'], calls)
+
+
+class WebPasswordCommand(unittest.TestCase):
+    """`mac-setup web-password`: the installer sets the password the owner typed."""
+
+    def setUp(self):
+        self.path = Path(tempfile.mkdtemp()) / 'state' / 'web-password'
+
+    def run_it(self, line):
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            return ms.web_password(read=lambda: line, path=self.path), err.getvalue()
+
+    def test_sets_it(self):
+        import web_auth
+        self.assertEqual(self.run_it('quadra 700\n'), (0, ''))
+        auth = web_auth.WebAuth(self.path)
+        self.assertTrue(auth.on())
+        self.assertEqual(auth.try_password('quadra 700'), web_auth.OK)
+
+    def test_refuses_none_and_too_long(self):
+        for line in ('', '\n', 'x' * 65 + '\n'):
+            status, err = self.run_it(line)
+            self.assertEqual(status, 2, line)
+            self.assertIn('1 to 64 characters', err)
+        self.assertFalse(self.path.exists())
+
+    def test_says_when_it_cant_be_saved(self):
+        self.path.parent.mkdir()
+        self.path.mkdir()       # a folder where the file goes
+        status, err = self.run_it('quadra 700\n')
+        self.assertEqual(status, 1)
+        self.assertIn("couldn't save", err)
 
 
 class Helpers(unittest.TestCase):

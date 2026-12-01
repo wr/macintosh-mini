@@ -399,6 +399,13 @@ wt_input() {
     3>&1 1>&2 2>&3 </dev/tty
 }
 
+wt_password() {
+  local title=$1 prompt=$2
+  whiptail --backtitle "macintosh-mini" --title "$title" \
+    --passwordbox "$prompt" 11 70 \
+    3>&1 1>&2 2>&3 </dev/tty
+}
+
 # --- Asset sanity check ----------------------------------------------------
 # Disk images either emulator opens: a raw image under any of these names, or
 # an Apple .sparsebundle (a directory). Not .vhd: the emulators read it only
@@ -620,6 +627,7 @@ NIGHT_LEVEL=""     # how dim, 0-100; 0 turns the screen off ("" = prompt or keep
 TIMEZONE=""        # Area/City to set; the night schedule needs a real one
 NIGHT_CONF=/etc/default/brightness-control
 AUDIO_GATE=""      # speaker auto-mute: "" = prompt (an update keeps the installed choice), 1 = on, 0 = off
+WEB_PASSWORD=""    # a password for the web page, typed when the owner turns the page on (pick_web_password); never a flag
 WEB_PAGE=""        # the Mac's web page: "" = prompt (an update keeps the installed choice, and asks if there is none), 1 = on, 0 = off
 HOTSPOT_SETUP=0   # 1 = --hotspot-setup: prepare the Mac for phone setup
 GET_DISK=0         # 1 = --get-disk: download our disk without asking
@@ -1184,9 +1192,49 @@ Edit settings and even control your emulated Mac remotely, from your computer on
     "Yes" "" \
     "No"  "") || return 1
   case "$pick" in
-    Yes) WEB_PAGE=1 ;;
-    No)  WEB_PAGE=0 ;;
+    Yes) WEB_PAGE=1; pick_web_password ;;
+    No)  WEB_PAGE=0; WEB_PASSWORD="" ;;
   esac
+}
+
+# The web page's password (maclock-build/web_auth.py), offered whenever the
+# owner turns the page on: without one, anyone on their Wi-Fi can open it. It
+# can also be set, changed and turned off on the page itself. Sets
+# WEB_PASSWORD, which the install hands to mac-setup once the page is there;
+# empty leaves things as they are. Not offered when the Mac is being prepared
+# for someone else (--hotspot-setup): the password is the new owner's to set.
+WEB_PASSWORD_FILE=/var/lib/mac-setup/web-password    # there while one is set
+pick_web_password() {
+  local prompt pick first again
+  local note="It's asked for when the page is opened. It crosses your Wi-Fi as typed, so don't reuse one from somewhere else."
+  WEB_PASSWORD=""
+  [[ ${HOTSPOT_SETUP:-0} -eq 1 ]] && return 0
+  if [[ -e $WEB_PASSWORD_FILE ]]; then
+    prompt="The web page already asks for a password. Change it?"
+  else
+    prompt="Set a password for the web page?
+Without one, anyone on your Wi-Fi can open it."
+  fi
+  pick=$(wt_menu "Web page password" "$prompt" "No" 2 \
+    "Yes" "" \
+    "No"  "") || return 0
+  [[ $pick == Yes ]] || return 0
+  prompt="Password for the web page:"$'\n\n'"$note"
+  while true; do
+    first=$(wt_password "Web page password" "$prompt") || return 0   # Cancel: no password
+    if [[ -z $first ]]; then
+      prompt="Type a password, or Cancel to go on without one."$'\n\n'"$note"
+    elif (( $(printf '%s' "$first" | wc -c) > 64 )); then
+      prompt="That password is too long. Use up to 64 characters."$'\n\n'"$note"
+    else
+      again=$(wt_password "Web page password" "Type it again:") || return 0
+      if [[ $first == "$again" ]]; then
+        WEB_PASSWORD=$first
+        return 0
+      fi
+      prompt="Those didn't match. Password for the web page:"$'\n\n'"$note"
+    fi
+  done
 }
 
 # The settings editor. $1 = the emulator's prefs, or "" on a hardware-only
@@ -1435,6 +1483,7 @@ if [[ $INSTALL_BASILISK -eq 1 ]]; then
 fi
 [[ $PERF -eq 1 ]] && TOTAL_STEPS=$((TOTAL_STEPS+2))
 TOTAL_STEPS=$((TOTAL_STEPS+1))   # bluetooth
+[[ -n $WEB_PASSWORD ]] && TOTAL_STEPS=$((TOTAL_STEPS+1))
 [[ $INSTALL_SHEEPSHAVER -eq 1 || $INSTALL_BASILISK -eq 1 ]] && TOTAL_STEPS=$((TOTAL_STEPS+2))   # Wi-Fi setup, mini-link
 
 # --- Open the gauge --------------------------------------------------------
@@ -2425,6 +2474,14 @@ WRAPPER
   else
     run "Installing Wi-Fi setup (web page: off)" install_mac_setup
   fi
+  # The password the owner typed when turning the page on. On mac-setup's
+  # input, never an argument: other programs can see those. If it can't be
+  # saved the install carries on, and says so at the end.
+  WEB_PASSWORD_FAILED=0
+  if [[ $WEB_PAGE -eq 1 && -n $WEB_PASSWORD ]]; then
+    set_web_password() { printf '%s\n' "$WEB_PASSWORD" | sudo /usr/local/bin/mac-setup web-password; }
+    try_run "Setting the web page's password" set_web_password || WEB_PASSWORD_FAILED=1
+  fi
 fi
 
 # --- Mac OS status and settings ---------------------------------------------
@@ -2506,6 +2563,8 @@ find "$home" -maxdepth 1 -type f \( -size 524288c -o -size 1048576c -o -size 419
   sed -i 's/^LAT=.*/LAT=/;s/^LON=.*/LON=/' /etc/default/brightness-control
 install -d /var/lib/mac-setup
 touch /var/lib/mac-setup/needs-password
+# A web page password is the preparer's: the new owner sets their own.
+rm -f /var/lib/mac-setup/web-password
 # cloud-init carried the preparer's Wi-Fi and login: turn it off and clear it.
 touch /etc/cloud/cloud-init.disabled
 rm -rf /var/lib/cloud
@@ -2538,6 +2597,9 @@ HANDOFF
   exit 0
 fi
 
+if [[ ${WEB_PASSWORD_FAILED:-0} -eq 1 ]]; then
+  printf '\n\033[1;33m!\033[0m The web page password could not be saved, so the page has none. Set one in Settings on the page.\n'
+fi
 printf '\n\033[1;32m✓ Setup complete.\033[0m  Rebooting in 5 seconds (Ctrl-C to cancel)…\n'
 printf '  log: %s\n\n' "$LOG_FILE"
 sleep 5

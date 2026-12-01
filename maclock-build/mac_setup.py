@@ -22,6 +22,9 @@
 #   mac-setup request   start setup now (the left button's 10-second hold)
 #   mac-setup cancel    stop a setup started by the button
 #   mac-setup screen    draw the setup screen on tty1
+#   mac-setup web-password   set the web pages' password to the line on its
+#                       input (root; the installer, when the owner asks for
+#                       one). Never an argument: other programs can see those.
 # ####################################
 
 import json
@@ -913,6 +916,25 @@ def cancel():
     return 0
 
 
+def web_password(read=None, path=None):
+    """Sets the web pages' password to the first line of input. The running
+    service looks at the file for every request, so it asks from then on."""
+    import web_auth
+    password = (read or sys.stdin.readline)().rstrip('\r\n')
+    if not password or len(password.encode('utf-8', 'replace')) > web_auth.MAX_BYTES:
+        print(f'mac-setup: a web page password is 1 to {web_auth.MAX_BYTES} characters', file=sys.stderr)
+        return 2
+    path = Path(path or WEB_PASSWORD)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    if not web_auth.WebAuth(path).set(password):
+        print(f"mac-setup: couldn't save the web page password in {path}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else ''
     if cmd == 'serve':
@@ -924,7 +946,9 @@ def main(argv):
     if cmd == 'screen':
         import mac_setup_screen
         return mac_setup_screen.main(RUN_DIR / 'status.json', RUN_DIR / 'requested')
-    print('usage: mac-setup serve|request|cancel|screen', file=sys.stderr)
+    if cmd == 'web-password':
+        return web_password()
+    print('usage: mac-setup serve|request|cancel|screen|web-password', file=sys.stderr)
     return 2
 
 

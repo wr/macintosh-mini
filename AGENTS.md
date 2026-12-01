@@ -64,7 +64,8 @@ it over, so the two builds' pages stay alike; each file's first lines say what t
 The Settings page is the owner's choice: the installer asks (new installs, and the first update from
 a version that didn't ask), `WEB=0` in `/etc/mac-setup.conf` turns it off, and the setup pages are
 served either way. The page can ask for a password (`web_auth.py`; "Web page password" in Settings, off by
-default, set at `/password` apart from Save): `/var/lib/mac-setup/web-password` holds a salted hash
+default, set at `/password` apart from Save; the installer offers one whenever the owner turns the
+page on, and hands it to `mac-setup web-password` on its input): `/var/lib/mac-setup/web-password` holds a salted hash
 and a random key, and a browser that signs in gets the key as its cookie, so setting the password
 again signs every browser out. `do_GET` and `do_POST` check it before anything but the hotspot's
 pages and signing in; a new request must come after that check. A forgotten password is turned off
