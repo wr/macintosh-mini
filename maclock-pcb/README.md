@@ -1,5 +1,3 @@
-<img height="120" alt="Macintosh Mini PCB" src="https://github.com/user-attachments/assets/03bcea85-d32f-4c79-91d4-0dbffdf8b3bf" />
-
 # Macintosh Mini breakout PCB
 
 KiCad 10 project for the breakout that connects the Mac-shaped clock's front-panel parts (rotary encoder, two pushbuttons, speaker, power switch and battery harness) to the Pi Zero 2 W. The PAM8302A audio amplifier is on the board itself. Current revision: 2026.11, which rebuilds the Pi's audio signal on the board and gives the Pi's supply current its own ground return (see [Design notes](#design-notes)); rev 2026.09 boards, the ones that shipped, work but whine faintly with the Pi running.
