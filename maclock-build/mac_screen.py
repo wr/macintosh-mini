@@ -118,6 +118,7 @@ BIG_CHECKS = 4          # ...or this many times in a row
 BUSY = 24               # a row of the window with this many changes of colour along it says something
 SETTLING_S = 0.1        # Mac OS goes on setting its palette a moment after it changes its colours:
 SETTLING_FOR_S = 2      # the memory is checked this often, for this long, after it does
+PALETTE_AGAIN_S = 0.3   # a colour that looks changed is looked at again this soon, to be sure
 DOUBT_S = 0.05          # a screen that didn't match is held back and checked again this often...
 DOUBT_FOR_S = 0.15      # ...for this long, and then the memory is looked for afresh
 # What the reader's first byte says about the pixels: (bits, flags) for the page
@@ -740,6 +741,7 @@ class Reading:
         self.strikes = 0
         self.palette_news = False   # the palette has been learnt or relearnt: the pages need it
         self.sure = False
+        self.suspects = {}      # numbers whose colour looked changed at the last check, and to what
 
     @property
     def kind(self):
@@ -751,6 +753,7 @@ class Reading:
         if self.memory is not None:
             self.memory.close()
         self.memory, self.strikes = memory, 0
+        self.suspects = {}
         self.frame = None
         self.palette_news = memory is not None and memory.bits > 0
 
@@ -860,6 +863,48 @@ class Reading:
             self.memory.known.clear()
             self.relearn()
         return self.strikes < 3
+
+    def palette_check(self):
+        """Whether the colours learnt are still the window's, wherever on the
+        screen their numbers are: a program can change the palette, and the
+        rows matches() looks at needn't show it. A colour that differs is
+        only believed the second time running (the window can be a moment
+        behind the memory), so this says 'unsure' the first time, 'changed'
+        once the palette has been put right, and otherwise None."""
+        memory = self.memory
+        if memory.bits < 2:
+            return None         # black and white are always that
+        width, height = self.display.size
+        before = self.display.grab()
+        data = memory.read(0, height)
+        after = self.display.grab()
+        if before is None or after is None or data is None or len(before[1]) != len(after[1]):
+            return None
+        row, shot = after
+        per = 8 // memory.bits
+        differ = {}
+        for k, numbers in enumerate(pixel_numbers(data, memory.bits)):
+            for n in memory.known:
+                at = -1 if n in differ else numbers.find(n)
+                if at < 0:
+                    continue
+                y, x = divmod(at * per + k if memory.bits < 8 else at, memory.row * per)
+                spot = y * row + x * 4
+                if x >= width or shot[spot:spot + 3] != before[1][spot:spot + 3]:
+                    continue    # past the screen's edge, or drawn in as it was read
+                colour = bytes((shot[spot + 2], shot[spot + 1], shot[spot]))
+                if any(abs(a - b) > 40 for a, b in zip(colour, memory.palette[n * 3:n * 3 + 3])):
+                    differ[n] = colour
+        sure = {n: c for n, c in differ.items()
+                if n in self.suspects and all(abs(a - b) <= 40 for a, b in zip(c, self.suspects[n]))}
+        self.suspects = {n: c for n, c in differ.items() if n not in sure}
+        for n, colour in sure.items():
+            memory.palette[n * 3:n * 3 + 3] = colour
+        if sure:
+            self.palette_news = True
+            self.frame = None       # those numbers are other colours now
+            return 'changed'
+        return 'unsure' if self.suspects else None
 
     def _band(self, y, count):
         """Reads `count` rows from y into the frame; the runs that changed."""
@@ -1064,6 +1109,13 @@ def reader_main(display=None, fd_in=0, fd_out=1, clock=time.monotonic, find=None
                     find_at = clock() + FIND_SOON_S
             elif reading.strikes and not settling:
                 check_at = now + 1      # not sure yet: look again soon
+            elif reading.memory.bits and not settling:
+                # The rows just checked are right. So are the colours, everywhere else?
+                colours = reading.palette_check()
+                if colours == 'changed':
+                    full = True
+                elif colours == 'unsure':
+                    check_at = now + PALETTE_AGAIN_S
         had = reading.memory
         try:
             if full or reading.frame is None:
