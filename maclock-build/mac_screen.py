@@ -125,6 +125,7 @@ KINDS = {b'F': (32, 0), b'G': (16, 0), b'H': (32, 4), b'1': (1, 0), b'2': (2, 0)
 INDEXED = (b'8', b'4', b'2', b'1')
 COARSE = bytes(c >> 5 for c in range(256))
 QUIET_S = 2             # say "." when nothing has been sent for this long
+READER_AGAIN_S = 1      # a reader that went (the Mac restarting) is run again this often while a page is open
 WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 MOST_TEXT = 128 * 1024  # of one message from a page
 
@@ -1213,6 +1214,7 @@ class Screen:
         self.paste = None               # (text, until when) waiting for its Command-V
         self.typing = 0                 # counts up to stop the paste being typed
         self.sleep = time.sleep
+        self.trying = False             # a thread is running the reader again
 
     # --- to the reader -------------------------------------------------------
     def _tell(self, line):
@@ -1274,8 +1276,28 @@ class Screen:
         except (EOFError, OSError, ValueError, struct.error):
             pass
         with self.lock:
-            if self.reader is reader:       # it died by itself: start it again when next wanted
+            if self.reader is reader:       # it went by itself: the Mac restarting takes its display away
                 self.reader = None
+                self._again()
+
+    def _again(self):
+        """Runs the reader again, for the pages still open, as soon as it
+        will: a page goes on hearing from the Mini meanwhile, so it would
+        never ask again itself. Called with the lock held."""
+        if self.trying or not self.pages:
+            return
+        self.trying = True
+
+        def run():
+            while True:
+                self.sleep(READER_AGAIN_S)
+                with self.lock:
+                    if self.pages and self.reader is None:
+                        self._start()
+                    if not self.pages or self.reader is not None:
+                        self.trying = False
+                        return
+        threading.Thread(target=run, daemon=True).start()
 
     def take_palette(self, palette):
         """The palette for a screen kept as numbers; every page needs it
@@ -1391,6 +1413,8 @@ class Screen:
             self.pages.append(page)
             if self.reader is None:
                 self._start()
+                if self.reader is None:     # no display yet (the Mac is starting): soon
+                    self._again()
             if self.height:
                 page.dirty = set(range(self.height))
         self.say(page, 'watching')
