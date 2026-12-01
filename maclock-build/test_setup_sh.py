@@ -42,9 +42,9 @@ def heredoc(tag, first_line):
 
 class InstalledRomPath(unittest.TestCase):
 
-    def run_fn(self, home, sheepshaver=0):
+    def run_fn(self, home, frozen=0):
         script = (function('installed_rom_path')
-                  + f'INSTALL_SHEEPSHAVER={sheepshaver}\nHOME={home}\n'
+                  + f'HOME={home}\nFROZEN_SHEEPSHAVER={frozen}\n'
                   + 'installed_rom_path; echo; echo after\n')
         return subprocess.run(['bash', '-euo', 'pipefail', '-c', script],
                               capture_output=True, text=True)
@@ -58,13 +58,21 @@ class InstalledRomPath(unittest.TestCase):
 
     def test_relative_rom_is_resolved(self):
         home = tempfile.mkdtemp()
-        Path(home, '.sheepshaver_prefs').write_text('rom ROM\n')
-        r = self.run_fn(home, sheepshaver=1)
+        Path(home, '.basilisk_ii_prefs').write_text('rom ROM\n')
+        r = self.run_fn(home)
         self.assertEqual(r.stdout, f'{home}/ROM\nafter\n')
 
     def test_no_prefs_prints_nothing(self):
         r = self.run_fn(tempfile.mkdtemp())
         self.assertEqual((r.returncode, r.stdout), (0, '\nafter\n'))
+
+    def test_a_mac_kept_on_sheepshaver_reads_its_prefs(self):
+        # --hotspot-setup erases this ROM, wherever the prefs say it is
+        home = tempfile.mkdtemp()
+        Path(home, '.basilisk_ii_prefs').write_text('rom /old/ROM\n')
+        Path(home, '.sheepshaver_prefs').write_text('rom /roms/ppc.rom\n')
+        self.assertEqual(self.run_fn(home, frozen=1).stdout, '/roms/ppc.rom\nafter\n')
+        self.assertEqual(self.run_fn(home).stdout, '/old/ROM\nafter\n')
 
 
 class NeededWrapper(unittest.TestCase):
@@ -600,9 +608,8 @@ class MiniLink(unittest.TestCase):
     def test_the_pref_is_the_one_the_contract_names(self):
         self.assertIn(f'MINI_LINK_PREF="{self.PREF}"', SETUP)
 
-    def test_new_installs_get_it_for_both_emulators(self):
-        for fn in ('write_prefs', 'write_basilisk_prefs'):
-            self.assertIn('\nseriala $MINI_LINK_PREF\n', function(fn), fn)
+    def test_new_installs_get_it(self):
+        self.assertIn('\nseriala $MINI_LINK_PREF\n', function('write_basilisk_prefs'))
 
     def test_an_update_adds_it(self):
         self.assertEqual(self.set_pref('rom ROM\nether slirp\n'),
@@ -651,7 +658,7 @@ class MiniLink(unittest.TestCase):
         self.assertEqual(mini_link.APPLY, '/usr/local/sbin/mini-link-apply')
 
     def test_installed_with_either_emulator_and_counted(self):
-        self.assertRegex(SETUP, r'if \[\[ \$INSTALL_SHEEPSHAVER -eq 1 \|\| \$INSTALL_BASILISK -eq 1 \]\]; then\n'
+        self.assertRegex(SETUP, r'if \[\[ \$FROZEN_SHEEPSHAVER -eq 1 \|\| \$INSTALL_BASILISK -eq 1 \]\]; then\n'
                                 r'  install_mini_link\(\) \{')
         self.assertIn('TOTAL_STEPS=$((TOTAL_STEPS+2))   # Wi-Fi setup, mini-link', SETUP)
 
@@ -697,7 +704,7 @@ class WebPages(unittest.TestCase):
         (tmp / 'bin' / 'sudo').write_text(f'#!/bin/bash\necho "$@" >> {tmp}/sudo.log\n')
         for f in ('curl', 'sudo'):
             (tmp / 'bin' / f).chmod(0o755)
-        script = (function('install_mac_setup') + 'INSTALL_SHEEPSHAVER=0\nREPO_RAW=https://example.invalid\n'
+        script = (function('install_mac_setup') + 'FROZEN_SHEEPSHAVER=0\nREPO_RAW=https://example.invalid\n'
                   'install_mac_setup; echo "returned $?"\n')
         r = subprocess.run(['bash', '-c', script], capture_output=True, text=True,
                            env={'PATH': f'{tmp}/bin:{os.environ["PATH"]}', 'HOME': str(tmp),
@@ -705,6 +712,92 @@ class WebPages(unittest.TestCase):
         self.assertEqual(r.stdout, 'returned 1\n', r.stderr)
         self.assertEqual((tmp / 'sudo.log').read_text(), 'install -d /usr/local/lib/mac-setup\n')
         self.assertEqual([p.name for p in tmp.iterdir() if p.name.startswith('tmp.')], [])
+
+
+class FrozenSheepShaver(unittest.TestCase):
+    """SheepShaver is no longer installed (1.14.0). A Mac that already runs it
+    keeps its emulator as it is and still gets the rest of an update."""
+
+    START = 'UPDATE_MODE=""   # "" = fresh install or flags given, quick = keep settings\n'
+    END = '# --- Whiptail prompts ---'
+
+    def detect(self, emulator, maclock='', flags=''):
+        """What the installer decides for a Mac whose install record names
+        `emulator`, run with `flags` (shell assignments)."""
+        block = SETUP[SETUP.index(self.START):SETUP.index(self.END)]
+        script = ('INSTALL_MACLOCK=0\nINSTALL_BASILISK=0\nFROZEN_SHEEPSHAVER=0\n'
+                  f'INSTALLED_EMULATOR={emulator}\nINSTALLED_MACLOCK={maclock}\n{flags}\n' + block
+                  + 'echo "$IS_UPDATE $INSTALL_MACLOCK $INSTALL_BASILISK $FROZEN_SHEEPSHAVER"\n')
+        r = subprocess.run(['bash', '-euo', 'pipefail', '-c', script], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip()
+
+    def test_an_update_keeps_it_with_the_maclock_hardware(self):
+        self.assertEqual(self.detect('sheepshaver', maclock=1), '1 1 0 1')
+
+    def test_an_update_keeps_it_on_its_own(self):
+        # An update, not the fresh-install menu
+        self.assertEqual(self.detect('sheepshaver'), '1 0 0 1')
+        self.assertIn('if [[ $INSTALL_MACLOCK -eq 0 && $INSTALL_BASILISK -eq 0 && $FROZEN_SHEEPSHAVER -eq 0 ]]; then\n'
+                      '  # Single-column menu', SETUP)
+
+    def test_maclock_on_its_own_keeps_it_too(self):
+        # --maclock is not an update, but the web page and mini-link still come along
+        self.assertEqual(self.detect('sheepshaver', maclock=1, flags='INSTALL_MACLOCK=1'), '0 1 0 1')
+
+    def hotspot_default(self, home):
+        """What --hotspot-setup with no install flag decides, in `home`."""
+        start = SETUP.index('# A Mac prepared for phone setup gets Basilisk II')
+        block = SETUP[start:SETUP.index('# --- Header ---', start)]
+        script = ('die() { echo "$*" >&2; exit 1; }\n'
+                  f'HOME={home}\nHOTSPOT_SETUP=1\nINSTALL_MACLOCK=0\nINSTALL_BASILISK=0\n'
+                  + block + 'echo "$INSTALL_MACLOCK $INSTALL_BASILISK"\n')
+        return subprocess.run(['bash', '-euo', 'pipefail', '-c', script], capture_output=True, text=True)
+
+    def test_hotspot_setup_alone_does_not_replace_it(self):
+        home = tempfile.mkdtemp()
+        Path(home, '.profile').write_text('# >>> sheepshaver-autostart >>>\n')
+        r = self.hotspot_default(home)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('--maclock to keep SheepShaver', r.stderr)
+        # Any other Mac still gets the default
+        self.assertEqual(self.hotspot_default(tempfile.mkdtemp()).stdout.strip(), '1 1')
+
+    def test_a_basilisk_mac_is_not_frozen(self):
+        self.assertEqual(self.detect('basilisk', maclock=1), '1 1 1 0')
+
+    def test_switching_to_basilisk_by_flag_is_not_frozen(self):
+        self.assertEqual(self.detect('sheepshaver', maclock=1, flags='INSTALL_BASILISK=1'), '0 0 1 0')
+
+    def test_it_is_not_offered_or_installed(self):
+        self.assertNotIn('INSTALL_SHEEPSHAVER', SETUP)
+        self.assertNotIn('/usr/local/bin/sheepshaver.sh', SETUP)
+        self.assertNotIn('SheepShaver +', SETUP)
+        self.assertNotIn('SheepShaver only', SETUP)
+
+    def test_its_flags_say_why(self):
+        self.assertRegex(SETUP, r'    --all\|--sheepshaver\)\n      die "SheepShaver is no longer installed')
+
+    def test_the_record_still_says_sheepshaver(self):
+        fn = function('record_install')
+        self.assertIn('local emulator=$INSTALLED_EMULATOR', fn)
+        self.assertNotIn('sheepshaver', fn)
+
+    def test_the_web_page_and_mini_link_still_update(self):
+        fn = function('install_mac_setup')
+        self.assertIn('if [[ $FROZEN_SHEEPSHAVER -eq 1 ]]; then\n'
+                      '      emulator=sheepshaver; prefs="$HOME/.sheepshaver_prefs"', fn)
+        self.assertRegex(SETUP, r'if \[\[ \$FROZEN_SHEEPSHAVER -eq 1 \|\| \$INSTALL_BASILISK -eq 1 \]\]; then\n'
+                                r'  install_mac_setup\(\) \{')
+
+    def test_its_settings_can_still_be_edited(self):
+        self.assertIn('elif [[ $FROZEN_SHEEPSHAVER  -eq 1 ]]; then configure_existing "$HOME/.sheepshaver_prefs" 0', SETUP)
+
+    def test_the_helpers_still_know_it(self):
+        import mac_setup_rom
+        self.assertEqual(mac_setup_rom.SIZES['sheepshaver'], (4 * 1024 * 1024,))
+        self.assertIn("pkill -TERM -x SheepShaver", SETUP)
+
 
 if __name__ == '__main__':
     unittest.main()

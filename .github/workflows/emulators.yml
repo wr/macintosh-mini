@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: 2026 Wells Riley
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Builds Basilisk II and SheepShaver once per pin, so Pis download them
+# Builds Basilisk II once per pin, so Pis download it
 # instead of compiling (see setup.sh's "prebuilt emulators").
 #
 # On every push that touches setup.sh or these scripts:
 #   plan     works out the release tag for the pin and build settings, and
 #            whether that release exists and setup.sh already pins it
-#   build    if not, builds both emulators, plain and tuned, on arm64 in
+#   build    if not, builds the emulator, plain and tuned, on arm64 in
 #            the same Debian as Raspberry Pi OS 13, and checks each one runs
 #   publish  puts them in a pre-release named after the tag
 #   pin      commits the release's checksums into setup.sh on the branch
@@ -74,7 +74,7 @@ jobs:
     strategy:
       fail-fast: false   # see every build's result, not just the first failure
       matrix:
-        emulator: [BasiliskII, SheepShaver]
+        emulator: [BasiliskII]
         perf: [0, 1]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

@@ -3,7 +3,7 @@
 
 name: Watch upstream emulators
 
-# setup.sh builds Basilisk II and SheepShaver from kanjitalk755/macemu at one
+# setup.sh builds Basilisk II from kanjitalk755/macemu at one
 # pinned commit, and the pin moves only on purpose (every move makes every Mac
 # recompile). This checks once a week whether upstream has changes newer than
 # the pin and keeps a single issue in step with the answer. It never opens a PR

@@ -1,9 +1,9 @@
 # Macintosh Mini
 
-A Maclock alarm clock rebuilt around a Raspberry Pi Zero 2 W running Basilisk II or SheepShaver, so
-the tiny Mac boots System 7 or Mac OS 8. This repo holds the installer (`setup.sh` and
-`maclock-build/`), the breakout board and the printed parts. The Mac OS software (Maclock Status,
-Maclock Setup) and the recipe for our Mac OS 8.1 disk are in github.com/wr/maclock-software.
+A Maclock alarm clock rebuilt around a Raspberry Pi Zero 2 W running Basilisk II, so the tiny Mac
+boots System 7 or Mac OS 8. This repo holds the installer (`setup.sh` and `maclock-build/`), the
+breakout board and the printed parts. The Mac OS software (Maclock Status, Maclock Setup) and the
+recipe for our Mac OS 8.1 disk are in github.com/wr/maclock-software.
 
 **This file is current state only. Edit it in place; never append dated entries.** History is
 `git log` and Linear. When a fact here stops being true, change or delete it in the same commit.
@@ -28,7 +28,7 @@ Maclock Setup) and the recipe for our Mac OS 8.1 disk are in github.com/wr/maclo
   version, so write them for owners, one line each.
 - Merging is not a release. A release (tag `vX.Y.Z` plus GitHub release notes) happens only when
   a maintainer asks.
-- Emulators: CI (`.github/workflows/emulators.yml`) builds Basilisk II and SheepShaver, plain and
+- Emulators: CI (`.github/workflows/emulators.yml`) builds Basilisk II, plain and
   tuned, for every push that touches `setup.sh` or the emulator scripts, publishes a pre-release
   `emulators-<commit>-<settings hash>`, and a bot commits its checksums into `setup.sh` on the
   branch. After changing the upstream pin (`MACEMU_COMMIT`, from kanjitalk755/macemu, not a fork)
@@ -36,6 +36,10 @@ Maclock Setup) and the recipe for our Mac OS 8.1 disk are in github.com/wr/maclo
   re-pins: if its pins go stale, CI fails and Pis fall back to compiling (several minutes, close
   to running out of memory). Bump `EMULATORS_RECIPE_REV` when `build-emulator.sh` changes what
   it builds.
+- SheepShaver: the installer stopped installing it in 1.14.0, but Macs that run it still update
+  from `main`. `setup.sh` leaves their emulator, launcher and prefs alone (`FROZEN_SHEEPSHAVER`)
+  and still updates their web page, mini-link and hardware scripts, so the Pi helpers must keep
+  working with a `SheepShaver` process and `~/.sheepshaver_prefs`.
 - Mac OS 8.1 disk: the image lives only on the Internet Archive (item `macos-8.1-basilisk-ii`);
   its recipe is `disk-image/` in github.com/wr/maclock-software. A new version gets a new file
   name and a re-pin of `DISK_DL_*` in `setup.sh`. Never replace or re-upload an existing version: installers pin its checksum.
@@ -48,7 +52,7 @@ Maclock Setup) and the recipe for our Mac OS 8.1 disk are in github.com/wr/maclo
 | Build guide | wells.ee/projects/macintosh-mini/. Its source, drawings included, lives in a separate private repo; edit it there, never copy it back here. |
 | `CHANGELOG.md` | Installer changes, read by the update menu. |
 | `maclock-build/README.md` | Setting up the Pi by hand: what `setup.sh` does, step by step. |
-| `emulators/` | Installing Basilisk II or SheepShaver by hand; the startup chimes. |
+| `emulators/` | Installing Basilisk II by hand; the startup chimes. |
 | `maclock-pcb/README.md` | The breakout board: BOM and the PCBWay project. |
 | `maclock-interposer/README.md` | The GPIO interposer between the Pi and the screen. |
 | `maclock-screen-bezel/`, `maclock-usb-jig/`, `maclock-pi-spacer/` | Printed parts, each with its own README. |

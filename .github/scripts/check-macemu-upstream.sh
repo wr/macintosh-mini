@@ -2,25 +2,24 @@
 # SPDX-FileCopyrightText: 2026 Wells Riley
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Tells us when upstream Basilisk II / SheepShaver has moved past the commit
+# Tells us when upstream Basilisk II has moved past the commit
 # the installer builds.
 #
-# setup.sh builds both emulators from kanjitalk755/macemu at one fixed commit
+# setup.sh builds Basilisk II from kanjitalk755/macemu at one fixed commit
 # (MACEMU_COMMIT). Upstream has no releases, so the pin moves only on purpose:
 # every move makes every Mac recompile on its next update. This script looks at
 # what upstream's master has gained since the pin and keeps one GitHub issue in
 # step with that:
 #
-#   - new commits that touch BasiliskII/ or SheepShaver/: open the issue, or
+#   - new commits that touch BasiliskII/: open the issue, or
 #     update it in place if it's already open
 #   - none: close the issue if it's open
 #
 # It never opens a PR and never changes the pin.
 #
-# SheepShaver builds from Basilisk II's shared sources (SheepShaver/Makefile
-# points at ../BasiliskII), so those two directories are all the code that
-# either emulator builds from. The installer doesn't enable cxmon, the only
-# other directory upstream has, so it isn't watched.
+# BasiliskII/ is all the code the emulator builds from. SheepShaver/, which
+# the installer no longer builds, and cxmon, which it doesn't enable, aren't
+# watched.
 #
 # Usage: check-macemu-upstream.sh [--dry-run] [--setup-file FILE]
 #   --dry-run          print what it would do and the issue text, change nothing
@@ -33,8 +32,11 @@
 set -euo pipefail
 
 UPSTREAM_URL="https://github.com/kanjitalk755/macemu"
-WATCHED_PATHS=(BasiliskII SheepShaver)
-ISSUE_TITLE="Basilisk II and SheepShaver: new upstream changes since the installer's pinned version"
+WATCHED_PATHS=(BasiliskII)
+ISSUE_TITLE="Basilisk II: new upstream changes since the installer's pinned version"
+# What the issue was called while the installer also built SheepShaver. An open
+# issue with this name is still ours, and gets the new name when it's updated.
+OLD_ISSUE_TITLE="Basilisk II and SheepShaver: new upstream changes since the installer's pinned version"
 MAX_LISTED=50
 REPO="${GITHUB_REPOSITORY:-wr/macintosh-mini}"
 
@@ -93,9 +95,9 @@ clean_title() {
 
 render_body() {
   local sha date title
-  echo "The installer builds Basilisk II and SheepShaver from [kanjitalk755/macemu]($UPSTREAM_URL) at one fixed commit, [\`${pin:0:7}\`]($UPSTREAM_URL/commit/$pin). Upstream has moved on: its $branch branch is now at [\`${head:0:7}\`]($UPSTREAM_URL/commit/$head), $(plural "$total" commit) later."
+  echo "The installer builds Basilisk II from [kanjitalk755/macemu]($UPSTREAM_URL) at one fixed commit, [\`${pin:0:7}\`]($UPSTREAM_URL/commit/$pin). Upstream has moved on: its $branch branch is now at [\`${head:0:7}\`]($UPSTREAM_URL/commit/$head), $(plural "$total" commit) later."
   echo
-  echo "Commits that change the Basilisk II or SheepShaver code ($relevant, newest first):"
+  echo "Commits that change the Basilisk II code ($relevant, newest first):"
   echo
   while IFS=$'\t' read -r sha date title; do
     echo "- [\`${sha:0:7}\`]($UPSTREAM_URL/commit/$sha) $(clean_title <<<"$title") ($date)"
@@ -107,7 +109,7 @@ render_body() {
   echo
   echo "[Compare the pin with upstream's $branch]($UPSTREAM_URL/compare/$pin...$head)"
   echo
-  echo "**What to do:** nothing changes for anyone until \`MACEMU_COMMIT\` in \`setup.sh\` is moved, and moving it makes every Mac recompile both emulators on its next update. So this is only a heads-up. Pick a new pin when one of these changes is worth that."
+  echo "**What to do:** nothing changes for anyone until \`MACEMU_COMMIT\` in \`setup.sh\` is moved, and moving it makes every Mac recompile the emulator on its next update. So this is only a heads-up. Pick a new pin when one of these changes is worth that."
   echo
   echo "<sub>Kept up to date by the \"Watch upstream emulators\" workflow (\`.github/workflows/watch-macemu-upstream.yml\`), once a week. It edits this issue when the list changes and closes it when the pin has caught up.</sub>"
 }
@@ -120,10 +122,11 @@ summary() {
   return 0
 }
 
-# The number of the open issue with our title, or nothing.
+# The number of the open issue with our title (or its old one), or nothing.
 find_open_issue() {
   gh issue list --repo "$REPO" --state open --limit 200 --json number,title |
-    jq -r --arg title "$ISSUE_TITLE" 'map(select(.title == $title)) | first | .number // empty'
+    jq -r --arg title "$ISSUE_TITLE" --arg old "$OLD_ISSUE_TITLE" \
+      'map(select(.title == $title or .title == $old)) | first | .number // empty'
 }
 
 issue=""
@@ -148,12 +151,14 @@ if [[ $relevant -gt 0 ]]; then
     fi
   else
     # Bodies compared through $(...) so a trailing newline can't make them differ.
-    if [[ $(gh issue view "$issue" --repo "$REPO" --json body --jq .body) == "$(cat "$body_file")" ]]; then
+    current=$(gh issue view "$issue" --repo "$REPO" --json title,body)
+    if [[ $(jq -r .title <<<"$current") == "$ISSUE_TITLE" &&
+          $(jq -r .body <<<"$current") == "$(cat "$body_file")" ]]; then
       summary "Issue #$issue is already up to date."
     elif [[ $dry_run -eq 1 ]]; then
       summary "Dry run: would update issue #$issue."
     else
-      gh issue edit "$issue" --repo "$REPO" --body-file "$body_file" > /dev/null
+      gh issue edit "$issue" --repo "$REPO" --title "$ISSUE_TITLE" --body-file "$body_file" > /dev/null
       summary "Updated issue #$issue ($relevant new upstream commits)."
     fi
   fi
@@ -169,7 +174,7 @@ elif [[ -n $issue ]]; then
   if [[ $total -eq 0 ]]; then
     comment="Closed automatically: the installer's pinned commit is now the latest upstream commit."
   else
-    comment="Closed automatically: upstream has $(plural "$total" 'newer commit'), but none of them change Basilisk II or SheepShaver."
+    comment="Closed automatically: upstream has $(plural "$total" 'newer commit'), but none of them change Basilisk II."
   fi
   if [[ $dry_run -eq 1 ]]; then
     summary "Dry run: would close issue #$issue with the comment: $comment"
@@ -178,5 +183,5 @@ elif [[ -n $issue ]]; then
     summary "Closed issue #$issue. $comment"
   fi
 else
-  summary "Nothing to report: no new upstream changes to Basilisk II or SheepShaver."
+  summary "Nothing to report: no new upstream changes to Basilisk II."
 fi

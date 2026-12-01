@@ -58,7 +58,7 @@ You can run the same command again to install future updates.
 _Optional:_ If you want to skip the automatic script and install everything yourself, or see exactly what the script changes:
 
 - [Set up the Pi](maclock-build/): display, audio, brightness dial and buttons.
--  [Install the emulator](emulators/): Basilisk II or SheepShaver.
+-  [Install the emulator](emulators/): Basilisk II.
 
 ## Getting help
 
