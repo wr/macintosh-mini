@@ -122,6 +122,83 @@ class Password(unittest.TestCase):
         self.a.set('performa')
         self.assertEqual(self.a.try_password('performa'), web_auth.OK)
 
+    def test_its_on_the_card_before_it_takes_the_old_files_place(self):
+        # A power cut must not leave an empty file, which reads as no password
+        calls = []
+        real_fsync, real_replace = os.fsync, os.replace
+        os.fsync = lambda fd: calls.append('fsync') or real_fsync(fd)
+        os.replace = lambda a, b: calls.append('replace') or real_replace(a, b)
+        try:
+            self.assertTrue(self.a.set('quadra 700'))
+            self.assertEqual(calls, ['fsync', 'replace', 'fsync'])      # the file, then the folder
+            calls.clear()
+            self.assertTrue(self.a.set(None))
+            self.assertEqual(calls, ['fsync'])
+        finally:
+            os.fsync, os.replace = real_fsync, real_replace
+
+    def test_a_write_that_fails_leaves_nothing_behind(self):
+        self.a.set('quadra 700')
+        real = os.replace
+
+        def fails(a, b):
+            raise OSError('no room')
+        os.replace = fails
+        try:
+            self.assertFalse(self.a.set('performa'))
+        finally:
+            os.replace = real
+        self.assertEqual(os.listdir(self.path.parent), ['web-password'])
+        self.assertEqual(self.a.try_password('quadra 700'), web_auth.OK)
+
+    def test_trying_a_password_doesnt_hold_up_other_requests(self):
+        import hashlib
+        import threading
+        self.a.set('quadra 700')
+        cookie = self.cookie()
+        started, go = threading.Event(), threading.Event()
+        real = hashlib.pbkdf2_hmac
+
+        def slow(*args):
+            started.set()
+            go.wait(5)
+            return real(*args)
+        web_auth.hashlib.pbkdf2_hmac = slow
+        try:
+            result = []
+            t = threading.Thread(target=lambda: result.append(self.a.try_password('quadra 700')))
+            t.start()
+            self.assertTrue(started.wait(5))
+            done = []
+            asking = threading.Thread(target=lambda: done.append(self.a.ok(cookie)))
+            asking.start()
+            asking.join(2)
+            self.assertEqual(done, [True])      # answered while the hash was still going
+            go.set()
+            t.join(5)
+            self.assertEqual(result, [web_auth.OK])
+        finally:
+            go.set()
+            web_auth.hashlib.pbkdf2_hmac = real
+
+    def test_a_password_set_meanwhile_isnt_let_in_by_the_old_one(self):
+        import hashlib
+        self.a.set('quadra 700')
+        real = hashlib.pbkdf2_hmac
+        other = web_auth.WebAuth(self.path, rounds=50)
+
+        def swap(*args):
+            out = real(*args)
+            web_auth.hashlib.pbkdf2_hmac = real
+            other.set('performa')       # from another program, as the installer does
+            return out
+        web_auth.hashlib.pbkdf2_hmac = swap
+        try:
+            self.assertEqual(self.a.try_password('quadra 700'), web_auth.WRONG)
+        finally:
+            web_auth.hashlib.pbkdf2_hmac = real
+        self.assertEqual(self.a.try_password('performa'), web_auth.OK)
+
     def test_cant_be_saved(self):
         a = web_auth.WebAuth(self.path.parent / 'missing' / 'web-password', rounds=50)
         self.assertFalse(a.set('quadra 700'))

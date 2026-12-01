@@ -1430,7 +1430,10 @@ class Screen:
         try:
             while not page.gone:
                 if page.stale is not None and page.stale():
-                    # Closed, so the page asks again and finds it must sign in (web_screen.js)
+                    # Gone from here at once (its place, and the Mac if it was
+                    # using it), and told so: the page asks again and finds it
+                    # must sign in (web_screen.js)
+                    self.close(page)
                     page.send(ws_frame(struct.pack('>H', 1008), opcode=8))
                     break
                 with page.wake:
@@ -1637,6 +1640,8 @@ def serve_page(screen, connection, key, stale=None):
     try:
         while not page.gone:
             op, payload = ws_read(recv)
+            if page.gone or (stale is not None and stale()):
+                break       # signed out meanwhile: nothing more from it reaches the Mac
             if op == 1:
                 screen.command(page, payload.decode('utf-8', 'replace'))
             elif op == 9:

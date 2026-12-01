@@ -45,7 +45,8 @@ class WebAuth:
         self.path = str(path)
         self.clock = clock
         self.rounds = rounds
-        self.lock = threading.Lock()
+        self.lock = threading.Lock()        # what's kept below; never held for long: every request asks
+        self.trying = threading.Lock()      # one typed password at a time: guesses can't be tried side by side
         self.seen = None        # the file as last read: (inode, size, when it changed)
         self.kept = None        # what it held: {'salt', 'hash', 'key'} in bytes and 'rounds', or None
         self.wrong = 0
@@ -102,20 +103,30 @@ class WebAuth:
             text = json.dumps({'salt': salt.hex(), 'rounds': self.rounds, 'key': secrets.token_hex(32),
                                'hash': hashlib.pbkdf2_hmac('sha256', data, salt, self.rounds).hex()})
         with self.lock:
+            new = f'{self.path}.{os.getpid()}.new'
             try:
                 if password:
-                    new = f'{self.path}.{os.getpid()}.new'
                     fd = os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
                     with os.fdopen(fd, 'w', encoding='ascii') as f:
                         os.fchmod(f.fileno(), 0o600)
                         f.write(text)
+                        # On the card before it takes the old file's place: a
+                        # power cut must never leave an empty file, which
+                        # reads as no password
+                        f.flush()
+                        os.fsync(f.fileno())
                     os.replace(new, self.path)
                 else:
                     try:
                         os.unlink(self.path)
                     except FileNotFoundError:
                         pass
+                self._sync_folder()
             except OSError:
+                try:
+                    os.unlink(new)
+                except OSError:
+                    pass
                 return False
             self.seen = False   # unlike any file: read it again
             self._load()
@@ -123,25 +134,41 @@ class WebAuth:
             self.wait_until = 0.0
             return True
 
+    def _sync_folder(self):
+        """The file's coming or going, on the card too."""
+        fd = os.open(os.path.dirname(self.path) or '.', os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
     def try_password(self, password):
         """A password typed at the sign-in page: OK, WRONG, or after 5 wrong
         ones in a row nothing is tried for a minute: WAIT."""
-        with self.lock:     # one at a time: guesses can't be tried side by side
-            kept = self._load()
-            if kept is None:
-                return OK
-            if self.wrong >= TRIES and self.clock() < self.wait_until:
-                return WAIT
+        with self.trying:
+            with self.lock:
+                kept = self._load()
+                if kept is None:
+                    return OK
+                if self.wrong >= TRIES and self.clock() < self.wait_until:
+                    return WAIT
+            # The slow part, without the lock every other request needs
             data = password.encode()
             right = len(data) <= MAX_BYTES and hmac.compare_digest(
                 hashlib.pbkdf2_hmac('sha256', data, kept['salt'], kept['rounds']), kept['hash'])
-            if right:
-                self.wrong = 0
-            else:
-                self.wrong += 1
-                if self.wrong >= TRIES:
-                    self.wait_until = self.clock() + WAIT_S
-            return OK if right else WRONG
+            with self.lock:
+                now = self._load()
+                if now is None:
+                    return OK
+                if now['key'] != kept['key']:
+                    return WRONG    # the password was set again meanwhile: this one was for the old
+                if right:
+                    self.wrong = 0
+                else:
+                    self.wrong += 1
+                    if self.wrong >= TRIES:
+                        self.wait_until = self.clock() + WAIT_S
+                return OK if right else WRONG
 
     def ok(self, cookies):
         """No password is set, or the browser that sent this Cookie header has

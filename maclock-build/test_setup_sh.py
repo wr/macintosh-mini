@@ -408,7 +408,7 @@ class WebPage(unittest.TestCase):
     def test_cancel_leaves_the_choice_unmade(self):
         self.assertEqual(self.pick('""', None)[0], 'cancelled')
 
-    def password(self, answers, typed=(), hotspot=0, already=False):
+    def password(self, answers, typed=(), hotspot=0, already=False, pending=''):
         """Run pick_web_page (answering Yes) and so pick_web_password, with
         wt_menu giving `answers` in turn and wt_password `typed` in turn (None
         = Cancel). Returns the lines printed: the prompts, then what was set."""
@@ -423,7 +423,7 @@ class WebPage(unittest.TestCase):
                 'wt_password() { echo "box: ${2%%$\'\\n\'*}" >&2; local t; t=$(next typed); '
                 '[[ $t == "<cancel>" ]] && return 1; printf "%s" "$t"; }\n')
         script = (fake + function('pick_web_page') + function('pick_web_password')
-                  + f'WEB_PASSWORD_FILE={tmp}/web-password HOTSPOT_SETUP={hotspot} WEB_PAGE="" WEB_PASSWORD=old\n'
+                  + f'WEB_PASSWORD_FILE={tmp}/web-password HOTSPOT_SETUP={hotspot} WEB_PAGE="" WEB_PASSWORD={pending!r}\n'
                   + 'pick_web_page ""\necho "web=$WEB_PAGE password=$WEB_PASSWORD"\n')
         r = subprocess.run(['bash', '-euo', 'pipefail', '-c', script], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -459,6 +459,21 @@ class WebPage(unittest.TestCase):
         self.assertEqual(self.password(['Yes', 'No'], already=True)[1:],
                          ['menu: Web page password: The web page already asks for a password. Change it?',
                           'web=1 password='])
+
+    def test_one_typed_earlier_is_kept_unless_the_owner_says_otherwise(self):
+        # Edit settings, with Web page opened a second time
+        ask = 'menu: Web page password: The password you typed will be set when the install runs.'
+        self.assertEqual(self.password(['Yes', 'Keep it'], pending='quadra 700')[1:],
+                         [ask, 'web=1 password=quadra 700'])
+        self.assertEqual(self.password(['Yes', "Don't set one"], pending='quadra 700')[1:],
+                         [ask, 'web=1 password='])
+        self.assertEqual(self.password(['Yes', 'Change it'], ['performa', 'performa'], pending='quadra 700')[1:],
+                         [ask, 'box: Password for the web page:', 'box: Type it again:', 'web=1 password=performa'])
+        # Cancelled part way through changing it: still the one typed first
+        self.assertEqual(self.password(['Yes', 'Change it'], [None], pending='quadra 700')[-1],
+                         'web=1 password=quadra 700')
+        self.assertEqual(self.password(['No'], pending='quadra 700')[-1], 'web=0 password=')
+        self.assertEqual(self.password(['Yes'], hotspot=1, pending='quadra 700')[-1], 'web=1 password=')
 
     def test_turning_it_off_asks_nothing(self):
         self.assertEqual(self.password(['No']),

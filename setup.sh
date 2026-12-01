@@ -1201,24 +1201,40 @@ Edit settings and even control your emulated Mac remotely, from your computer on
 # owner turns the page on: without one, anyone on their Wi-Fi can open it. It
 # can also be set, changed and turned off on the page itself. Sets
 # WEB_PASSWORD, which the install hands to mac-setup once the page is there;
-# empty leaves things as they are. Not offered when the Mac is being prepared
-# for someone else (--hotspot-setup): the password is the new owner's to set.
+# empty leaves things as they are. One typed earlier in this run (Edit
+# settings, opened again) is kept unless the owner says otherwise. Not offered
+# when the Mac is being prepared for someone else (--hotspot-setup): the
+# password is the new owner's to set.
 WEB_PASSWORD_FILE=/var/lib/mac-setup/web-password    # there while one is set
 pick_web_password() {
   local prompt pick first again
   local note="It's asked for when the page is opened. It crosses your Wi-Fi as typed, so don't reuse one from somewhere else."
-  WEB_PASSWORD=""
-  [[ ${HOTSPOT_SETUP:-0} -eq 1 ]] && return 0
-  if [[ -e $WEB_PASSWORD_FILE ]]; then
-    prompt="The web page already asks for a password. Change it?"
-  else
-    prompt="Set a password for the web page?
-Without one, anyone on your Wi-Fi can open it."
+  if [[ ${HOTSPOT_SETUP:-0} -eq 1 ]]; then
+    WEB_PASSWORD=""
+    return 0
   fi
-  pick=$(wt_menu "Web page password" "$prompt" "No" 2 \
-    "Yes" "" \
-    "No"  "") || return 0
-  [[ $pick == Yes ]] || return 0
+  if [[ -n $WEB_PASSWORD ]]; then
+    pick=$(wt_menu "Web page password" \
+      "The password you typed will be set when the install runs." "Keep it" 3 \
+      "Keep it"         "" \
+      "Change it"       "" \
+      "Don't set one"   "") || return 0   # Cancel: as it was
+    case "$pick" in
+      "Keep it")       return 0 ;;
+      "Don't set one") WEB_PASSWORD=""; return 0 ;;
+    esac
+  else
+    if [[ -e $WEB_PASSWORD_FILE ]]; then
+      prompt="The web page already asks for a password. Change it?"
+    else
+      prompt="Set a password for the web page?
+Without one, anyone on your Wi-Fi can open it."
+    fi
+    pick=$(wt_menu "Web page password" "$prompt" "No" 2 \
+      "Yes" "" \
+      "No"  "") || return 0
+    [[ $pick == Yes ]] || return 0
+  fi
   prompt="Password for the web page:"$'\n\n'"$note"
   while true; do
     first=$(wt_password "Web page password" "$prompt") || return 0   # Cancel: no password

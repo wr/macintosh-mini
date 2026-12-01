@@ -492,6 +492,29 @@ class WebPassword(Server):
         r, _ = self.save(self.form(dim_level='35'), headers={'Cookie': cookie.split(';')[0]})
         self.assertEqual(r.status, 200)
 
+    def test_only_the_minis_own_page_signs_in_or_out(self):
+        # Another site's page could use up the wrong tries and keep the owner out
+        self.start_password()
+        for host, headers in ((self.H, {'Origin': 'http://evil.example'}), (self.H, {'Origin': 'null'}),
+                              ('evil.example', {})):
+            for _ in range(6):
+                r, _ = self.post_form('/signin', {'password': 'no'}, host=host, headers=headers)
+                self.assertEqual(r.status, 403, (host, headers))
+            r, _ = self.post_form('/signout', {}, host=host, headers=dict(headers, **self.signed_in()))
+            self.assertEqual((r.status, r.getheader('Set-Cookie')), (403, None), (host, headers))
+        for host, headers in ((self.H, {'Origin': f'http://{self.H}'}),
+                              ('macintosh-mini-4e2a.local', {'Origin': 'http://macintosh-mini-4e2a.local'}),
+                              ('macintosh-mini-4e2a.lan', {})):
+            r, _ = self.post_form('/signin', {'password': 'quadra 700'}, host=host, headers=headers)
+            self.assertEqual((r.status, r.getheader('Set-Cookie')), (303, self.auth.cookie(True)), (host, headers))
+
+    def test_a_big_upload_gets_its_answer_not_a_broken_connection(self):
+        self.start_password()
+        r, text = self.request('POST', '/disks/upload', b'x' * (3 * 1024 * 1024), host=self.H)
+        self.assertEqual((r.status, text), (401, 'Sign in first.'))
+        r, text = self.request('POST', '/rom', b'x' * (2 * 1024 * 1024), host=self.H)
+        self.assertEqual((r.status, text), (401, 'Sign in first.'))
+
     def test_too_many_wrong_passwords(self):
         self.start_password()
         for _ in range(5):
@@ -885,6 +908,39 @@ class MacScreen(Server):
             more = s.recv(4096)
             self.assertTrue(more, 'closed without saying so')
             data += more
+        self.assertEqual(self.screen.pages, [])     # its place is free at once, not when it hangs up
+        s.close()
+
+    def test_a_signed_out_screen_sends_nothing_more_to_the_mac(self):
+        import tempfile
+        import web_auth
+        self.start_screen()
+        auth = self.ctl.web_auth = web_auth.WebAuth(Path(tempfile.mkdtemp()) / 'web-password', rounds=50)
+        auth.set('quadra 700')
+        s = self.socket({'Host': self.H, 'Origin': f'http://{self.H}', 'Upgrade': 'websocket',
+                         'Connection': 'Upgrade', 'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==',
+                         'Sec-WebSocket-Version': '13', 'Cookie': auth.cookie(True).split(';')[0]})
+        s.settimeout(10)
+        data = b''
+        while b'restart now' not in data:
+            data += s.recv(4096)
+        mask = b'\x05\x06\x07\x08'
+
+        def say(text):
+            s.sendall(bytes([0x81, 0x80 | len(text)]) + mask + bytes(c ^ mask[i & 3] for i, c in enumerate(text)))
+        say(b'use')
+        data = b''
+        while b'using' not in data:
+            data += s.recv(4096)
+        before = list(self.readers[0].stdin.lines)
+        auth.set('performa')
+        say(b'm 3 4')       # at once, before the page has been told
+        try:
+            while s.recv(4096):
+                pass
+        except OSError:
+            pass
+        self.assertEqual([line for line in self.readers[0].stdin.lines[len(before):] if line.startswith('m ')], [])
         s.close()
 
 if __name__ == '__main__':

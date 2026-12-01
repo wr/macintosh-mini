@@ -426,7 +426,24 @@ class Handler(BaseHTTPRequestHandler):
         return auth is None or auth.ok(self.headers.get('Cookie'))
 
     def _sign_in_first(self):
+        # With what was being sent read first: closing on an upload part way
+        # reaches the browser as a broken connection, not as this answer
+        self._discard_body()
         return self._send(401, 'Sign in first.', kind='text/plain')
+
+    def _discard_body(self, most=MAX_ROM_BYTES):
+        try:
+            left = int(self.headers.get('Content-Length') or 0)
+        except ValueError:
+            left = 0
+        if left > most:
+            self.close_connection = True
+            return
+        while left > 0:
+            got = self.rfile.read(min(left, 64 * 1024))
+            if not got:
+                break
+            left -= len(got)
 
     def _body(self, limit):
         try:
@@ -453,11 +470,15 @@ class Handler(BaseHTTPRequestHandler):
         or its name (kitchen-mac.local, or kitchen-mac.lan and the like from
         a router). Any other web page the owner has open could post here
         too, and without a web page password nothing here asks who's there."""
+        return self._from_mini(settings.hostname())
+
+    def _from_mini(self, name):
+        """_own_page, for a Mini called `name`."""
         host = self._host().lower()
         try:
             ipaddress.ip_address(host)
         except ValueError:
-            if host.split('.')[0] != settings.hostname().lower():
+            if host.split('.')[0] != (name or '').lower():
                 return False
         origin = self.headers.get('Origin')
         if origin is None:
@@ -735,10 +756,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, portal_page(ctl.state(), error))
             return self._send(200, connecting_page(req.ssid))
         if s['phase'] != 'hotspot':
-            if path == '/signin':
-                return self._signin()
-            if path == '/signout':
-                return self._signout()
+            if path in ('/signin', '/signout'):
+                # Only from the Mini's own page: another site's page could
+                # otherwise use up the wrong tries and keep the owner out
+                if not self._from_mini(s.get('hostname')):
+                    self._discard_body()
+                    return self._send(403, page('Not here', "<p>Open the Mini's own page to sign in.</p>"))
+                return self._signin() if path == '/signin' else self._signout()
             if not self._signed_in():
                 return self._sign_in_first()
         if s['phase'] == 'rom' and path == '/rom':
