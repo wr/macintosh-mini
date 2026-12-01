@@ -2306,8 +2306,9 @@ fi
 # Once the Mac is running, the same service shows its Settings page on the
 # owner's network (maclock-build/mac_settings.py), saved through mini-link,
 # which is installed just below, with a Disks window that edits the `disk`
-# lines of the emulator's prefs (maclock-build/mac_disks.py). See
-# maclock-build/mac_setup.py.
+# lines of the emulator's prefs (maclock-build/mac_disks.py) and the Mac's
+# screen, read from the emulator's window while a page is open
+# (maclock-build/mac_screen.py). See maclock-build/mac_setup.py.
 if [[ $INSTALL_SHEEPSHAVER -eq 1 || $INSTALL_BASILISK -eq 1 ]]; then
   install_mac_setup() {
     local f emulator=basilisk prefs="$HOME/.basilisk_ii_prefs"

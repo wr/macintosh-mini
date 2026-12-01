@@ -212,9 +212,9 @@ class FakeReader:
             pass
 
     class Out:
-        def read(self, n):
+        def readinto(self, view):
             time.sleep(60)
-            return b''
+            return 0
 
     def __init__(self):
         self.stdin, self.stdout = self.In(), self.Out()
