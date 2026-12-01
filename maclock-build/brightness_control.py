@@ -33,10 +33,10 @@ except ImportError:
     print("lgpio not found. Install: sudo apt-get install python3-lgpio")
     sys.exit(1)
 
-try:
-    import mini_board
-except ImportError:     # an install from before rev 2027.01: the Pi's pins
-    mini_board = None
+# No fallback if this is missing. It says which board the Mac has, and a
+# helper that assumed an older board on a rev 2027.01 Mac would read the
+# input chip's INT line as the power button.
+import mini_board
 
 # --- Config ---
 CLK_PIN = 11
@@ -377,14 +377,14 @@ def open_dial(lg, answer, board=mini_board, quiet=False):
     and say it's worth trying again; if it never answered at start-up,
     carry on without one. The backlight must stay up either way.
     """
-    if board is None or answer not in (board.NEW, board.NO_CHIP, board.PENDING):
+    if answer not in (board.NEW, board.NO_CHIP, board.PENDING):
         return PinDial(lg, lg.gpiochip_open(0))
     if answer == board.PENDING:     # the board's start-up step isn't done
         return NoDial(retry=True)
     if answer == board.NO_CHIP:
         if not quiet:
-            print("Rev 2027.01 interposer, but the input chip didn't answer "
-                  "at start-up: no dial", flush=True)
+            print(f"Rev 2027.01 board: {board.no_chip_reason()}. No dial.",
+                  flush=True)
         return NoDial()
     handle = None
     try:
@@ -428,7 +428,7 @@ def main():
     # Not waited for: on a rev 2027.01 board the start-up step may still be
     # running, and the level socket and the night schedule shouldn't wait
     # for it. Until it reports there is no dial; the loop asks again.
-    board = mini_board.peek() if mini_board is not None else None
+    board = mini_board.peek()
     asked_since = time.monotonic()
     dial = open_dial(lgpio, board)
     h = dial.h

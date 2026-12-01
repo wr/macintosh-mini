@@ -80,14 +80,17 @@ LINE_CHG_CHARGING = 5    # C: low while it charges
 # that says yes to everything), so these two tell a real one from that.
 SPARE_LINES = (6, 7)
 
-CHIP_WAIT_S = 3.0        # how long the kernel gets to find the chip
+# How long the kernel gets to bring up the bus and the chip's driver. This
+# runs early in start-up on a slow Pi, with the drivers still to be loaded,
+# and nothing tries again until the next start-up, so it is generous.
+CHIP_WAIT_S = 10.0
 CHIP_POLL_S = 0.1
 MAX_GPIOCHIPS = 16
 
 # How long a helper waits for this program's answer on a 2027.01 board.
 # Longer than mini-board.service's own time limit, so it is never still
 # running when a helper gives up.
-ANSWER_WAIT_S = 20.0
+ANSWER_WAIT_S = 30.0
 ANSWER_POLL_S = 0.05
 
 # The gauge's VRESET register: the voltage below which it decides the battery
@@ -155,6 +158,18 @@ def answer(conf=CONF, path=BOARD_FILE, wait_s=None, sleep=time.sleep,
         if clock() >= deadline:
             return NO_CHIP
         sleep(ANSWER_POLL_S)
+
+
+def no_chip_reason(path=BOARD_FILE):
+    """For the helpers' logs: why a 2027.01 board has no chip to read. Two
+    different faults look the same from a helper, and send the owner to
+    different places."""
+    if os.path.exists(path):
+        return ("its input chip didn't answer at start-up (see the "
+                "mini-board log; the chip runs from the battery)")
+    return ("its start-up step never reported. Is mini-board.service "
+            "switched on? (sudo systemctl enable mini-board mini-battery, "
+            "then restart)")
 
 
 def write_board(value, path=BOARD_FILE):

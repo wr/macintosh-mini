@@ -97,6 +97,20 @@ class File(unittest.TestCase):
                          'percent=5\nvolts=3.30\n')
         self.assertEqual(bat.format_state(None, None), '')
 
+    def test_cleared_so_an_old_level_is_never_read_as_current(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'maclock', 'battery')
+            bat.clear(path)                         # nothing there: no error
+            bat.publish('percent=80\ncharging=1\n', path)
+            bat.clear(path)
+            self.assertFalse(os.path.exists(path))
+
+    def test_cleared_at_start_and_on_the_way_out(self):
+        with open(bat.__file__) as f:
+            main = f.read().split('def main():', 1)[1]
+        self.assertLess(main.index('clear()'), main.index('mini_board.answer()'))
+        self.assertIn('finally:\n        clear()', main)
+
     def test_anyone_may_read_it(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, 'maclock', 'battery')

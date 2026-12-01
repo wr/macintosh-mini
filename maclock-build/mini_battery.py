@@ -16,6 +16,7 @@
 #
 # A line is left out when its reading isn't available. Both charging lines
 # float with no charger plugged in, so charging=0 and full=0 means unplugged.
+# The file is there only while this is running: no file, no reading.
 #
 # This only reads. The gauge's settings are mini_board.py's business, and its
 # MODE register (EnSleep) is never written by anything.
@@ -102,7 +103,16 @@ def publish(text, path=BATTERY_FILE):
     os.replace(tmp, path)
 
 
+def clear(path=BATTERY_FILE):
+    """Take the file away, so that nothing reads an old level as today's."""
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
 def main():
+    clear()     # whatever an earlier run left
     if mini_board.answer() != mini_board.NEW:
         log('mini-battery: no rev 2027.01 board answering, so no battery gauge')
         return 0
@@ -128,6 +138,7 @@ def main():
                 last = text
             time.sleep(PERIOD_S)
     finally:
+        clear()
         lgpio.gpiochip_close(chip)
 
 

@@ -244,6 +244,26 @@ class Answer(unittest.TestCase):
         self.conf_says('BOARD=2027.01\n')
         self.assertEqual(self.ask(), mb.NO_CHIP)
 
+    def test_the_two_ways_of_having_no_chip_are_told_apart(self):
+        # The step never ran (its service is switched off) ...
+        never = mb.no_chip_reason(self.run_file)
+        self.assertIn('never reported', never)
+        self.assertIn('mini-board.service', never)
+        # ... or it ran and found nothing.
+        with open(self.run_file, 'w') as f:
+            f.write('2027.01-no-chip\n')
+        found_none = mb.no_chip_reason(self.run_file)
+        self.assertIn("didn't answer", found_none)
+        self.assertNotEqual(never, found_none)
+
+    def test_the_service_has_time_for_the_chip_wait(self):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               'mini-board.service')) as f:
+            limit = [line for line in f if line.startswith('TimeoutStartSec=')]
+        # 10 s for the driver, and room for Python and dtoverlay before it
+        self.assertGreaterEqual(float(limit[0].split('=')[1]), mb.CHIP_WAIT_S + 10)
+        self.assertGreaterEqual(mb.CHIP_WAIT_S, 10)
+
     def test_helpers_outwait_the_service(self):
         with open(os.path.join(os.path.dirname(__file__), 'mini-board.service')) as f:
             limit = [line for line in f if line.startswith('TimeoutStartSec=')]

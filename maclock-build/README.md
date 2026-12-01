@@ -88,16 +88,18 @@ Two helpers drive the brightness dial and the two buttons on the front:
 - [`brightness_control.py`](./brightness_control.py) samples the dial every 1 ms, decodes the gray code, and sets the backlight through the kernel `pwm-gpio` driver on GPIO 18 (`/sys/class/pwm`).
 - [`button_handler.py`](./button_handler.py) handles the buttons. By default the right button (SW1, GPIO 27) shuts the Pi down, and the left button (SW2, GPIO 26) restarts the emulator, quits to a prompt when pressed twice, or starts Wi-Fi setup from a phone when held for 10 seconds (the installer sets that up; see [`mac_setup.py`](./mac_setup.py)). Edit the `COMMANDS`, `DOUBLE_COMMANDS` and `HOLD_COMMANDS` dicts to change them.
 
-Install both to `/usr/local/bin/`, with [`night_schedule.py`](./night_schedule.py), which the dial script needs for night dimming (step 3):
+Install both to `/usr/local/bin/`, with [`night_schedule.py`](./night_schedule.py), which the dial script needs for night dimming (step 3), and [`mini_board.py`](./mini_board.py), which tells both which main board the Mac has (see [Which main board](#which-main-board)). Neither helper starts without it:
 
 ```bash
 curl -fL -o brightness_control.py https://raw.githubusercontent.com/wr/macintosh-mini/main/maclock-build/brightness_control.py
 curl -fL -o night_schedule.py     https://raw.githubusercontent.com/wr/macintosh-mini/main/maclock-build/night_schedule.py
 curl -fL -o button_handler.py     https://raw.githubusercontent.com/wr/macintosh-mini/main/maclock-build/button_handler.py
+curl -fL -o mini_board.py         https://raw.githubusercontent.com/wr/macintosh-mini/main/maclock-build/mini_board.py
 
 sudo apt-get install -y python3-lgpio
 sudo install -m755 brightness_control.py /usr/local/bin/brightness_control.py
 sudo install -m644 night_schedule.py     /usr/local/bin/night_schedule.py
+sudo install -m755 mini_board.py         /usr/local/bin/mini_board.py
 sudo install -m755 button_handler.py     /usr/local/bin/button_handler.py
 ```
 
@@ -148,10 +150,10 @@ On the rev 2027.01 main board the dial and buttons are not on the Pi's pins. The
 To set it up by hand:
 
 ```bash
-for f in mini_board.py mini_battery.py maclock-2027.dts; do
+for f in mini_battery.py maclock-2027.dts; do
   curl -fL -o "$f" "https://raw.githubusercontent.com/wr/macintosh-mini/main/maclock-build/$f"
 done
-sudo install -m755 mini_board.py mini_battery.py /usr/local/bin/
+sudo install -m755 mini_battery.py /usr/local/bin/
 sudo apt-get install -y device-tree-compiler
 dtc -q -I dts -O dtb -o maclock-2027.dtbo maclock-2027.dts
 sudo install -m644 maclock-2027.dtbo /boot/firmware/overlays/

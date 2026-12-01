@@ -32,10 +32,10 @@ except ImportError:
     print('lgpio not found. Install: sudo apt-get install python3-lgpio')
     sys.exit(1)
 
-try:
-    import mini_board
-except ImportError:     # an install from before rev 2027.01: the Pi's pins
-    mini_board = None
+# No fallback if this is missing. It says which board the Mac has, and a
+# helper that assumed an older board on a rev 2027.01 Mac would read the
+# input chip's INT line as the power button.
+import mini_board
 
 # --- Config ---
 BTN1_PIN = 27
@@ -180,17 +180,16 @@ def open_buttons(lg, board=mini_board):
     button. Reading it as the power button would shut the Mac down the first
     time the dial turned.
     """
-    if board is not None:
-        answer = board.answer()
-        if answer == board.NEW:
-            found = board.find_chip(lg)
-            if found is None:       # systemd tries again in a moment
-                raise RuntimeError(
-                    "rev 2027.01 board, but its input chip won't open")
-            return (found[0],
-                    {BTN1_PIN: board.LINE_SW1, BTN2_PIN: board.LINE_SW2}, 0)
-        if answer == board.NO_CHIP:
-            return None
+    answer = board.answer()
+    if answer == board.NEW:
+        found = board.find_chip(lg)
+        if found is None:       # systemd tries again in a moment
+            raise RuntimeError(
+                "rev 2027.01 board, but its input chip won't open")
+        return (found[0],
+                {BTN1_PIN: board.LINE_SW1, BTN2_PIN: board.LINE_SW2}, 0)
+    if answer == board.NO_CHIP:
+        return None
     return (lg.gpiochip_open(0),
             {BTN1_PIN: BTN1_PIN, BTN2_PIN: BTN2_PIN}, lg.SET_PULL_UP)
 
@@ -199,8 +198,8 @@ def main():
     opened = open_buttons(lgpio)
     if opened is None:
         # Nothing to restart for: the answer stands until the next start-up.
-        print("Rev 2027.01 interposer, but the input chip didn't answer at "
-              "start-up: no buttons", flush=True)
+        print(f"Rev 2027.01 board: {mini_board.no_chip_reason()}. "
+              "No buttons.", flush=True)
         return
     h, lines, pull = opened
     button_on = {line: button for button, line in lines.items()}

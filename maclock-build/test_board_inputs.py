@@ -11,6 +11,7 @@ The lgpio module only exists on the Pi, so a fake stands in for it.
 
 import contextlib
 import io
+import os
 import sys
 import types
 import unittest
@@ -72,6 +73,7 @@ def board(answer, chip=True, raises=False):
     return types.SimpleNamespace(
         NEW=mb.NEW, NO_CHIP=mb.NO_CHIP, PENDING=mb.PENDING,
         answer=lambda: answer, find_chip=find_chip,
+        no_chip_reason=lambda: 'its input chip did not answer',
         LINE_SW1=mb.LINE_SW1, LINE_SW2=mb.LINE_SW2,
         LINE_DIAL_A=mb.LINE_DIAL_A, LINE_DIAL_B=mb.LINE_DIAL_B)
 
@@ -89,9 +91,17 @@ class Buttons(unittest.TestCase):
     def test_older_board(self):
         self.assertEqual(bh.open_buttons(FakeLg(), board(mb.OLD)), PI_BUTTONS)
 
-    def test_no_mini_board_module(self):
-        # An older install's button_handler.py, updated on its own.
-        self.assertEqual(bh.open_buttons(FakeLg(), None), PI_BUTTONS)
+    def test_the_helpers_will_not_run_without_mini_board(self):
+        # Without it a helper can't know which board the Mac has. Assuming
+        # an older one on a rev 2027.01 Mac would read the input chip's INT
+        # line as the power button, so there is no fallback: the import
+        # fails and the helper with it.
+        here = os.path.dirname(os.path.abspath(__file__))
+        for name in ('button_handler.py', 'brightness_control.py'):
+            with open(os.path.join(here, name)) as f:
+                source = f.read()
+            self.assertIn('\nimport mini_board\n', source, name)
+            self.assertNotIn('mini_board = None', source, name)
 
     def test_no_answer_or_an_odd_one_is_the_older_board(self):
         for answer in ('', 'auto', None):
@@ -128,8 +138,8 @@ class WhereTheDialIs(unittest.TestCase):
         self.assertIsInstance(dial, bc.PinDial)
         self.assertEqual(lg.claims, [(PI, 11, 'up'), (PI, 10, 'up')])
 
-    def test_no_mini_board_module(self):
-        self.assertIsInstance(bc.open_dial(FakeLg(), None, None), bc.PinDial)
+    def test_no_answer_at_all_is_the_older_board(self):
+        self.assertIsInstance(bc.open_dial(FakeLg(), None, board(None)), bc.PinDial)
 
     def test_older_board_whose_pins_are_taken_fails_as_it_always_did(self):
         # systemd starts the helper again in 2 s; it must not settle for no

@@ -81,7 +81,8 @@ open the display. Reading the whole window costs 45 ms on a Zero 2 W; the memory
   SDA, SCL and INT on 2027.01. The software is told which board a Mac has and never guesses:
   the installer asks on a new install and records `BOARD=<rev>` in `/etc/macintosh-mini.conf`
   (2026.02, 2026.05, 2026.09 and 2026.11 are the released boards; no line means one of them).
-  Working it out from the pins was tried twice and could be fooled both times. Only
+  It must not work the board out from the pins: the screen's touch controller shares GPIO 10
+  and 11, and the input chip holds INT low while the Mac is off. Only
   `BOARD=2027.01` runs `mini_board.py` and loads `maclock-2027.dts`, which never goes in
   `config.txt`; the installer switches that board's two services on there and off everywhere
   else. On that board the helpers never use the Pi's pins: read as the old power button, INT

@@ -19,8 +19,9 @@ RemainAfterExit=yes
 # only enables this unit on that board; this is the second check.
 ExecCondition=/bin/sh -c 'b=$$(sed -n "s/^BOARD=//p" /etc/macintosh-mini.conf | tail -n 1 | tr -d "[:space:]"); [ "$$b" = 2027.01 ]'
 ExecStart=/usr/bin/python3 /usr/local/bin/mini_board.py
-# The helpers give up on it after 20 s (ANSWER_WAIT_S in mini_board.py).
-TimeoutStartSec=15
+# Room for the 10 s it gives the chip's driver (CHIP_WAIT_S in mini_board.py).
+# The helpers give up on it after 30 s (ANSWER_WAIT_S), which must be longer.
+TimeoutStartSec=25
 
 [Install]
 WantedBy=sysinit.target
