@@ -57,11 +57,15 @@ Maclock Setup) and the recipe for our Mac OS 8.1 disk are in github.com/wr/maclo
 
 ## Web pages
 `mac-setup.service` serves the Wi-Fi and ROM setup pages and, once the Mac runs, the Settings page
-with its Disks window (port 80, `maclock-build/mac_setup_web.py`). `web_style.css`,
-`web_settings.js`, `web_disks.js` and `web_disks.css` come from the Macintosh Mini ESP32 repo
-(`main/`; the last is part of its `web_screen.css`); change the look there first and copy it over,
-so the two builds' pages stay alike. The Mac's disks are the `disk` lines in the emulator's prefs
-(`mac_disks.py`). The ESP32's view of the Mac's screen isn't on the Pi yet.
+with the Mac's screen and the Disks window (port 80, `maclock-build/mac_setup_web.py`). The
+`web_*.css` and `web_*.js` files come from the Macintosh Mini ESP32 repo (`main/`; `web_disks.css`
+and `web_screen.css` are its `web_screen.css` in two parts). Change the look there first and copy
+it over, so the two builds' pages stay alike; each file's first lines say what the Pi's copy adds.
+The Mac's disks are the `disk` lines in the emulator's prefs (`mac_disks.py`). The screen is read
+from the emulator's own memory (`/proc/<pid>/mem`, found by matching it against the window, at
+every colour depth; from the window itself only if that fails) and the mouse and keys go to the window through XTEST
+(`mac_screen.py`), by a reader that runs as the Mac's owner only while a page is open: root can't
+open the display. Reading the whole window costs 45 ms on a Zero 2 W; the memory, under 1 ms.
 
 ## Board revisions
 - `maclock-pcb/` holds rev 2027.01: one board for the Pi and ESP32-P4 builds, with a 5 V boost,

@@ -272,6 +272,44 @@ class Adding(Base):
             self.upload('Bomb.dsk', hfs(size=8 * MB), deflate=True, size=MB)
         self.assertEqual(len(list(self.home.iterdir())), 2)
 
+    def test_a_short_upload_isnt_the_disk(self):
+        data = hfs(size=2 * MB)
+        for deflate in (False, True):
+            with self.assertRaises(md.DiskError) as e:
+                self.upload('Short.dsk', data[:MB], deflate=deflate, size=len(data))
+            self.assertEqual(str(e.exception), md.STOPPED)
+        cut = zlib.compress(data, 6, -15)[:-4]      # all its bytes may be out, but it never ended
+        with self.assertRaises(md.DiskError):
+            self.d.upload_piece('Short.dsk', len(data), 0, len(data), True, True, cut)
+        self.assertEqual(sorted(p.name for p in self.home.iterdir()),
+                         ['.basilisk_ii_prefs', 'macos-8.1-basilisk-ii-2026.10.1.hda'])
+        self.assertEqual(len(md.disk_lines(self.prefs.read_text())), 1)
+
+    def test_the_card_is_never_filled_whatever_the_size_it_said(self):
+        # A link needn't say how long it is
+        class Response(io.BytesIO):
+            headers = {}
+
+            def read(r, n=-1):
+                self.free -= n      # what's written is no longer free
+                return io.BytesIO.read(r, n)
+        self.free = md.SPARE + 3 * MB
+        self.d.opener = lambda u: Response(hfs(size=8 * MB))
+        self.d.fetch_link('https://example.com/Huge.dsk', spawn=lambda fn: fn())
+        job = self.d.listing()['job']
+        self.assertEqual((job['state'], job['why']), ('failed', md.FULL))
+        self.assertFalse(any(p.name.startswith('Huge') for p in self.home.iterdir()))
+
+    def test_what_a_cut_short_upload_left_is_swept_away(self):
+        self.put('Games.dsk.part', bytes(MB))
+        self.put('upload.zip.part', bytes(10))
+        self.put('notes.part', b'the owner\'s own')
+        (self.home / 'Linked.hda.part').symlink_to(self.home / 'macos-8.1-basilisk-ii-2026.10.1.hda')
+        self.d.sweep()
+        self.assertEqual(sorted(p.name for p in self.home.iterdir()),
+                         ['.basilisk_ii_prefs', 'Linked.hda.part', 'macos-8.1-basilisk-ii-2026.10.1.hda',
+                          'notes.part'])
+
     def test_a_piece_out_of_order_stops_it(self):
         data = hfs(size=2 * MB)
         self.d.upload_piece('Games.dsk', len(data), 0, 0, False, False, data[:MB])
@@ -368,6 +406,26 @@ class Changing(Base):
         d = self.disk('Games.dsk')
         self.assertEqual((d['mounted'], d['pending']), (False, True))
         self.assertTrue((self.home / 'Games.dsk').exists())
+
+    def test_unmounted_and_mounted_again_is_still_a_disk_the_mac_has_open(self):
+        self.d.mount('Games.dsk', False)
+        self.d.mount('Games.dsk', True)
+        d = self.disk('Games.dsk')
+        self.assertEqual((d['mounted'], d['pending']), (True, False))
+        self.d.mark('Games.dsk', True)              # so Delete waits for the restart
+        self.assertTrue((self.home / 'Games.dsk').exists())
+        self.d.mark('Games.dsk', False)
+        name, f = self.d.copy_open('Games.dsk')     # and a copy pauses the Mac
+        self.d.copy_close(f, True)
+        self.assertEqual(self.sys.calls, [('pause', True), ('pause', False)])
+
+    def test_mounted_and_unmounted_again_is_a_disk_the_mac_doesnt_have(self):
+        self.d.mount('Spare.img', True)
+        self.d.mount('Spare.img', False)
+        d = self.disk('Spare.img')
+        self.assertEqual((d['mounted'], d['pending']), (False, False))
+        self.d.mark('Spare.img', True)
+        self.assertFalse((self.home / 'Spare.img').exists())
 
     def test_a_restart_from_the_button_applies_changes_too(self):
         self.d.mount('Games.dsk', False)

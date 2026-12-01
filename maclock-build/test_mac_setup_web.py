@@ -9,6 +9,7 @@ Run: python3 -m unittest test_mac_setup_web
 import http.client
 import http.server
 import threading
+import time
 import unittest
 from pathlib import Path
 import urllib.parse
@@ -523,7 +524,8 @@ class DisksWindow(Server):
         from test_mac_disks import hfs
         self.start_disks()
         conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=30)
-        conn.request('GET', '/disks/copy?file=Games.dsk', headers={'Host': self.H})
+        key = self.get_json()[1]['key']
+        conn.request('GET', f'/disks/copy?file=Games.dsk&key={key}', headers={'Host': self.H})
         r = conn.getresponse()
         data = r.read()
         conn.close()
@@ -532,8 +534,35 @@ class DisksWindow(Server):
         self.assertEqual(gzip.decompress(data), hfs('Games', False))
         self.assertEqual(self.sys.calls, [('pause', True), ('pause', False)])
         self.assertEqual(self.get_json()[1]['job']['state'], 'done')
-        r, _ = self.request('GET', '/disks/copy?file=nonsense', host=self.H)
+        r, _ = self.request('GET', f'/disks/copy?file=nonsense&key={key}', host=self.H)
         self.assertEqual(r.status, 409)
+
+    def test_a_copy_is_only_for_the_disks_window(self):
+        # A link on another site's page comes with the Mini's name and no word of where it's from
+        self.start_disks()
+        for path in ('/disks/copy?file=Games.dsk', '/disks/copy?file=Games.dsk&key=guess'):
+            r, _ = self.request('GET', path, host=self.H)
+            self.assertEqual(r.status, 403, path)
+        self.assertEqual(self.sys.calls, [])
+        self.assertEqual(self.get_json()[1]['job']['state'], 'idle')
+
+    def test_a_copy_nobody_takes_lets_the_mac_carry_on(self):
+        import os
+        import socket
+        import mac_setup_web
+        self.start_disks()
+        (self.home / 'Games.dsk').write_bytes(os.urandom(48 * 1024 * 1024))    # more than the sockets hold
+        self.addCleanup(setattr, mac_setup_web, 'COPY_STALL_S', mac_setup_web.COPY_STALL_S)
+        mac_setup_web.COPY_STALL_S = 0.3
+        key = self.get_json()[1]['key']
+        s = socket.create_connection(('127.0.0.1', self.port))
+        self.addCleanup(s.close)
+        s.sendall(f'GET /disks/copy?file=Games.dsk&key={key} HTTP/1.1\r\nHost: {self.H}\r\n\r\n'.encode())
+        end = time.time() + 10      # and never reads
+        while self.sys.calls != [('pause', True), ('pause', False)] and time.time() < end:
+            time.sleep(0.05)
+        self.assertEqual(self.sys.calls, [('pause', True), ('pause', False)])
+        self.assertEqual(self.get_json()[1]['job']['state'], 'failed')
 
     def test_only_the_minis_own_page(self):
         self.start_disks()
@@ -553,6 +582,130 @@ class DisksWindow(Server):
         self.assertEqual(r.status, 404)
         r, _ = self.post_form('/disks/restart', {}, host=self.H)
         self.assertEqual(r.status, 404)
+
+
+class MacScreen(Server):
+    """The Mac's screen on the page: its layout, System Stats and the WebSocket."""
+
+    def start_screen(self):
+        import mac_screen
+        import test_mac_disks
+        import test_mac_screen
+        import test_mac_settings
+        settings = test_mac_settings.Base()
+        settings.setUp()
+        disks = test_mac_disks.Changing()
+        disks.setUp()
+        self.start(phase='off')
+        self.ctl.settings, self.ctl.disks = settings.s, disks.d
+        self.readers = []
+
+        def reader():
+            self.readers.append(test_mac_screen.FakeReader())
+            return self.readers[-1]
+        self.ctl.screen = self.screen = mac_screen.Screen(reader, lambda: None)
+        self.ctl.config = disks.d.config
+
+        class Stats:
+            def stats(self, home):
+                return {'up': 3600, 'busy': 12, 'mac_busy': 34, 'mem': [100, 400], 'sd': [5, 30]}
+
+            def emulator_running(self):
+                return True
+        self.ctl.system = Stats()
+        self.H = '192.168.1.23'
+
+    def test_the_page_puts_the_screen_beside_the_windows(self):
+        self.start_screen()
+        _, page = self.request('GET', '/', host=self.H)
+        for part in ('<title>Macintosh Mini</title>', '<canvas id="scr" width="640" height="480"',
+                     '<div class="win" id="set">', '<div class="win" id="disks">', '<legend>Raspberry Pi</legend>',
+                     'id="a-mbusy"', 'new WebSocket(', 'MiniDisks.window(', '#desk{', '.dr{', 'id="sform"'):
+            self.assertIn(part, page)
+        self.assertNotIn('id="a-mmem"', page)        # no Mac OS memory to show on the Pi
+        self.assertNotIn('Version 1.13.0', page)     # it's in System Stats here
+        # every element the page's script looks up by id is on the page
+        import re
+        ids = set(re.findall(r'\$\("([a-z-]+)"\)', web.SCREEN_JS)) - {'a-mmem'}
+        for ident in sorted(ids):
+            self.assertIn(f'id="{ident}"', page, ident)
+
+    def test_without_a_screen_the_page_is_as_before(self):
+        self.start_screen()
+        self.ctl.screen = None
+        _, page = self.request('GET', '/', host=self.H)
+        self.assertNotIn('<canvas', page)
+        self.assertIn('Version 1.13.0', page)
+        r, _ = self.request('GET', '/about.json', host=self.H)
+        self.assertEqual(r.status, 404)
+
+    def test_system_stats(self):
+        import json
+        self.start_screen()
+        r, data = self.request('GET', '/about.json', host=self.H)
+        j = json.loads(data)
+        self.assertEqual(j['mac'], {'cpu': 0, 'on': True, 'busy': 34})
+        self.assertEqual((j['esp'], j['sd'], j['up'], j['version']),
+                         ({'busy': 12, 'mem': [100, 400]}, [5, 30], 3600, '1.13.0'))
+
+    def socket(self, headers):
+        import socket
+        s = socket.create_connection(('127.0.0.1', self.port), timeout=5)
+        self.addCleanup(s.close)
+        lines = ['GET /screen HTTP/1.1'] + [f'{k}: {v}' for k, v in headers.items()]
+        s.sendall(('\r\n'.join(lines) + '\r\n\r\n').encode())
+        return s
+
+    def test_websocket(self):
+        import struct
+        import test_mac_screen
+        self.start_screen()
+        s = self.socket({'Host': self.H, 'Origin': f'http://{self.H}', 'Upgrade': 'websocket',
+                         'Connection': 'Upgrade', 'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==',
+                         'Sec-WebSocket-Version': '13'})
+        data = b''
+        while b'restart now' not in data:
+            data += s.recv(4096)
+        self.assertTrue(data.startswith(b'HTTP/1.1 101 '))
+        self.assertIn(b'Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=', data)
+        self.assertIn(b'\x81\x08watching', data)
+        mask = b'\x05\x06\x07\x08'
+
+        def say(text):
+            s.sendall(bytes([0x81, 0x80 | len(text)]) + mask + bytes(c ^ mask[i & 3] for i, c in enumerate(text)))
+        say(b'use')
+        say(b'm 3 4')
+        data = b''
+        while b'using' not in data:
+            data += s.recv(4096)
+        self.screen.take(test_mac_screen.ms.frame_message(8, 6, 32, [(0, 6)], test_mac_screen.picture(2))[5:])
+        data = b''
+        while b'\x82' not in data:
+            data += s.recv(4096)
+        at = data.index(b'\x82')
+        rows = test_mac_screen.unpack_page(data[at + 2:at + 2 + data[at + 1]])[5]
+        self.assertEqual(rows[2], bytes([3]) * 32)
+        s.close()
+        for _ in range(100):
+            if self.readers[0].ended:
+                break
+            time.sleep(0.02)
+        self.assertTrue(self.readers[0].ended)       # nobody watching: nothing reading
+
+    def test_only_the_minis_own_page_gets_the_screen(self):
+        self.start_screen()
+        ws = {'Upgrade': 'websocket', 'Connection': 'Upgrade', 'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ=='}
+        for headers in ({'Host': self.H, 'Origin': 'http://evil.example'},
+                        {'Host': 'evil.example', 'Origin': 'http://evil.example'},
+                        {'Host': self.H}):      # a socket always says where it's from
+            s = self.socket(dict(ws, **headers))
+            answer = s.recv(4096)
+            self.assertRegex(answer, rb'^HTTP/1.[01] 40[03] ', headers)
+        r, _ = self.request('GET', '/about.json', host='evil.example')
+        self.assertEqual(r.status, 403)
+        r, _ = self.request('GET', '/screen', host=self.H)      # not a socket
+        self.assertEqual(r.status, 400)
+        self.assertEqual(self.readers, [])
 
 if __name__ == '__main__':
     unittest.main()

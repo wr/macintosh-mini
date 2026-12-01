@@ -1,0 +1,66 @@
+/* SPDX-FileCopyrightText: 2026 Wells Riley */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* The Mac's screen beside the windows: the Macintosh Mini ESP32's main/web_screen.css,
+   without the Disks window's rules and the alerts, which are in web_disks.css here.
+   Keep the two builds' rules alike. */
+/* The page once the Mac runs: the Mac's screen in a platinum case beside the
+   Settings and Disks windows (stacked on a narrow screen), on top of web_style.css */
+#desk{display:flex;gap:24px;align-items:flex-start;justify-content:center}
+#desk.stack{flex-direction:column;align-items:center;gap:16px}
+#desk .win{margin:0;max-width:none}
+#mac{flex:none;max-width:100%}
+#right{display:flex;flex-direction:column;gap:16px;flex:none;width:352px}
+#desk.stack #right{width:100%;max-width:440px}
+#right .win{width:100%}
+#right .body{padding:12px}
+/* A late-90s monitor: a flat platinum case with a raised rim, the screen set into it in a black
+   border (--bz) behind a sunken edge, and a green power light on the chin */
+.bezel{width:max-content;max-width:100%;margin:0 auto;padding:16px 16px 0;border:1px solid #a9a9b0;border-radius:7px;background:#dcdce0;
+  box-shadow:inset 1px 1px 0 #f7f7f9,inset -1px -1px 0 #b9b9c0,0 8px 22px rgba(20,20,50,.16),0 1px 3px rgba(20,20,50,.12)}
+.chin{display:flex;align-items:center;justify-content:flex-end;height:30px;padding:0 4px}
+/* The activity light: dark until the Mac reads or writes its disk (web_screen.js) */
+.chin i{width:13px;height:3px;border-radius:2px;background-color:#57431f;box-shadow:inset 0 1px 1px rgba(0,0,0,.35),0 0 0 rgba(255,170,40,0);
+  transition:background-color 40ms ease,box-shadow 40ms ease}
+.chin i.on{background-color:#ffad2a;box-shadow:inset 0 -1px 0 rgba(0,0,0,.2),0 0 5px rgba(255,170,40,.75)}
+/* The screen's corners follow the ones Mac OS draws (5 of its pixels; web_screen.js scales --sr) */
+#shot{--sr:5px;--bz:12px;position:relative;line-height:0;padding:var(--bz);background:#000;border-radius:4px;
+  border:3px solid;border-color:#8e8e97 #f6f6f8 #f6f6f8 #8e8e97;box-shadow:0 0 0 1px #c9c9cf}
+#scr{display:block;outline:none;touch-action:auto;border-radius:var(--sr)}
+#mac.using #scr{cursor:none;touch-action:pinch-zoom}
+/* Lost the Mini: the screen dims, the message stays bright above it */
+#shot.lost::after{content:"";position:absolute;inset:var(--bz);border-radius:var(--sr);background:rgba(0,0,0,.55);z-index:1}
+#shot.lost #pill{top:50%;bottom:auto;transform:translate(-50%,-50%)}
+/* The message on the screen: 10 pixels above its bottom edge, off the black */
+#pill{position:absolute;left:50%;bottom:calc(var(--bz) + 10px);transform:translateX(-50%);max-width:calc(100% - 24px);padding:4px 9px;
+  font-size:12px;line-height:1.3;font-weight:500;text-align:center;color:var(--ink);background:#fbfbfd;border:1px solid #a6a6b1;
+  border-radius:6px;box-shadow:0 2px 8px rgba(0,0,0,.28);pointer-events:none;z-index:2}
+@media (pointer:coarse){#pill{font-size:14px;padding:6px 10px}}
+#pill[hidden]{display:none}
+#shot:fullscreen{display:flex;align-items:center;justify-content:center;padding:0;border:0;border-radius:0;box-shadow:none}
+#shot:-webkit-full-screen{display:flex;align-items:center;justify-content:center;width:100%;height:100%;padding:0;border:0;border-radius:0;box-shadow:none}
+#shot:fullscreen #scr{border-radius:0}
+#shot:-webkit-full-screen #scr{border-radius:0}	/* its own rule: a browser that doesn't know it would drop both */
+.tools{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;padding:12px 0 0}
+.tools button svg{flex:none;width:15px;height:15px;opacity:.85}
+.tools button.on{color:#fff;border-color:var(--accent-edge);background:linear-gradient(var(--accent),var(--accent-hi));box-shadow:inset 0 1px 2px rgba(0,0,0,.2)}
+#kb{display:none}
+.coarse #kb{display:inline-flex}
+#kbin,#clipin{position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0;border:0;padding:0;resize:none}
+/* System Stats: a Platinum window over the page, a titled box for Mac OS and one for the ESP32, with bars */
+dialog.about{width:calc(100% - 24px);max-width:380px;padding:0;color:var(--ink);border:1px solid var(--edge);border-radius:8px;
+  background:linear-gradient(var(--win),var(--win2));box-shadow:0 18px 50px rgba(20,20,50,.3),0 1px 3px rgba(20,20,50,.15)}
+dialog.about::backdrop{background:rgba(30,30,50,.25)}
+.about .body{padding:14px}
+.about fieldset.grp{margin:0 0 12px}
+.about legend{font-weight:600}
+.about .r>span:first-child{white-space:nowrap}
+.about .v{text-align:right;font-variant-numeric:tabular-nums}
+.meter{padding:7px 10px 10px}
+.meter+.meter,.meter+.r{border-top:1px solid var(--hair);box-shadow:inset 0 1px 0 #fff}
+.meter .t{display:flex;justify-content:space-between;gap:10px;font-size:var(--small);color:var(--muted)}
+.meter .t b{color:var(--ink);font-weight:500}
+.mbar{height:8px;margin-top:4px;border:1px solid var(--line);border-radius:4px;background:#fff;box-shadow:inset 0 1px 1px rgba(0,0,0,.07);overflow:hidden}
+.mbar i{display:block;width:0;height:100%;background:linear-gradient(var(--accent-hi),var(--accent))}
+.signal{display:inline-flex;align-items:flex-end;gap:2px;height:10px;margin-right:-1px}
+.signal i{width:3px;border-radius:1px;background:var(--accent)}
+.signal i.off{background:#cfcfd6}

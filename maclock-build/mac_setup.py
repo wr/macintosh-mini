@@ -385,6 +385,67 @@ class System:
         except OSError:
             return ''
 
+    def screen_reader(self, config, program=None):
+        """Runs the screen's reader (mac_screen.py) as the Mac's owner, the
+        only one the display answers. Returns the process, or None."""
+        program = program or str(Path(__file__).with_name('mac_screen.py'))
+        try:
+            pw = pwd.getpwnam(config.user)
+            # The display the emulator draws on: the owner's, the lowest-numbered
+            numbers = sorted(int(p.name[1:]) for p in Path('/tmp/.X11-unix').glob('X*')
+                             if p.name[1:].isdigit() and p.stat().st_uid == pw.pw_uid)
+            if not numbers:
+                return None
+            return subprocess.Popen(
+                [sys.executable, '-I', program, 'reader'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, bufsize=0, start_new_session=True,
+                user=pw.pw_uid, group=pw.pw_gid, extra_groups=os.getgrouplist(config.user, pw.pw_gid),
+                cwd=config.home, env={'HOME': config.home, 'USER': config.user, 'LOGNAME': config.user,
+                                      'DISPLAY': f':{numbers[0]}', 'PATH': '/usr/bin:/bin'})
+        except (KeyError, OSError, ValueError, subprocess.SubprocessError) as e:
+            print(f'mac-setup: screen: {_describe(e)}', file=sys.stderr, flush=True)
+            return None
+
+    def stats(self, home='/'):
+        """System Stats for the page: how busy the Pi and the emulator have
+        been since the last asking (percent; the emulator's of one core), the
+        Pi's memory and card as [free, all] in bytes, and seconds up."""
+        import shutil
+        out = {'up': 0, 'busy': 0, 'mac_busy': 0, 'mem': [0, 0], 'sd': [0, 0]}
+        try:
+            cpu = [int(v) for v in Path('/proc/stat').read_text().splitlines()[0].split()[1:]]
+            idle, total = cpu[3] + cpu[4], sum(cpu[:8])
+            mem = {}
+            for line in Path('/proc/meminfo').read_text().splitlines():
+                key, _, value = line.partition(':')
+                mem[key] = int(value.split()[0]) * 1024
+            out['mem'] = [mem.get('MemAvailable', 0), mem.get('MemTotal', 0)]
+            out['up'] = int(float(Path('/proc/uptime').read_text().split()[0]))
+        except (OSError, ValueError, IndexError):
+            return out
+        emulator = 0
+        for name in ('BasiliskII', 'SheepShaver'):
+            pid = _run(['pgrep', '-o', '-x', name]).stdout.strip()
+            try:
+                fields = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()
+                emulator = int(fields[11]) + int(fields[12])
+                break
+            except (OSError, ValueError, IndexError):
+                continue
+        now = time.monotonic()
+        last = getattr(self, '_stats', None)
+        self._stats = (now, idle, total, emulator)
+        if last and now > last[0] and total > last[2]:
+            out['busy'] = round(100 * (1 - (idle - last[1]) / (total - last[2])))
+            ticks = os.sysconf('SC_CLK_TCK')
+            out['mac_busy'] = max(0, min(100, round(100 * (emulator - last[3]) / ticks / (now - last[0]))))
+        try:
+            usage = shutil.disk_usage(home)
+            out['sd'] = [usage.free, usage.total]
+        except OSError:
+            pass
+        return out
+
     def pause_emulator(self, on):
         """Stops the emulator where it is, or lets it carry on: while a copy of
         a disk is sent, so the copy is of one moment."""
@@ -460,6 +521,7 @@ class Controller:
         self.lock = threading.RLock()
         self.settings = None   # mac_settings.Settings, on a Mini (serve() sets it)
         self.disks = None      # mac_disks.Disks, likewise
+        self.screen = None     # mac_screen.Screen, likewise
 
         self.phase = None      # set by the first tick()
         self.reason = None     # first-run | button
@@ -795,6 +857,7 @@ class WebServer:
 # --- command line ------------------------------------------------------------
 def serve():
     import mac_disks
+    import mac_screen
     import mac_settings
     import mac_setup_web
     RUN_DIR.mkdir(parents=True, exist_ok=True)
@@ -803,9 +866,12 @@ def serve():
     controller.settings = mac_settings.Settings(controller.config, controller.system)
     controller.disks = mac_disks.Disks(controller.config, controller.system,
                                        STATE_DIR / 'disks.json')
+    controller.screen = mac_screen.Screen(lambda: controller.system.screen_reader(controller.config),
+                                          controller.system.restart_tty1)
     controller.system.pause_emulator(False)     # in case a copy was cut short by a restart of this
     try:
         controller.disks.settle()       # deletes the disks that were waiting for a restart
+        controller.disks.sweep()        # and what an upload cut short left behind
     except Exception as e:
         print(f'mac-setup: disks: {_describe(e)}', file=sys.stderr, flush=True)
     web = WebServer(controller, mac_setup_web.make_server)

@@ -4,7 +4,7 @@ Notable changes to the macintosh-mini installer (`setup.sh`). Re-running on an
 existing Pi shows the entries added since the installed version.
 
 ## [1.13.0] - 2026-11-30
-- Your Mac has a Settings page: on your home Wi-Fi, open its name followed by `.local` (or its address) in a browser to change its name, startup chime, time zone and night dimming.
+- Your Mac has a web page: on your home Wi-Fi, open its name followed by `.local` (or its address) in a browser. It shows the Mac's screen, which you can use with your mouse and keyboard once you click it, and its settings: name, startup chime, time zone and night dimming.
 - The Settings page has a Disks window: add a disk image by uploading it or pasting a link, pick which disk your Mac starts up from, download a copy of one, or delete one.
 - The Wi-Fi and ROM setup pages have a new look.
 

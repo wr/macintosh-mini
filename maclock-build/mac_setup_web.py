@@ -16,6 +16,7 @@
 # like the Macintosh Mini ESP32's (web_style.css is its stylesheet).
 # ####################################
 
+import hmac
 import html
 import ipaddress
 import json
@@ -110,7 +111,13 @@ STYLE = _asset('web_style.css')
 SETTINGS_JS = _asset('web_settings.js')
 DISKS_STYLE = _asset('web_disks.css')
 DISKS_JS = _asset('web_disks.js')
+SCREEN_STYLE = _asset('web_screen.css')
+SCREEN_JS = _asset('web_screen.js')
+# A 16 x 16 line icon in the text's colour; each button adds its strokes and </svg>
+ICON = ('<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" '
+        'stroke-linejoin="round" aria-hidden="true">')
 PIECE_MAX = 4 * 1024 * 1024     # of an upload, in one request
+COPY_STALL_S = 30               # a copy of a disk that isn't being taken is given up: the Mac is paused for it
 PLAY_ICON = ('<svg width="7" height="8" viewBox="0 0 7 8" aria-hidden="true">'
              '<path d="M0 0l7 4-7 4z" fill="currentColor"/></svg>')
 
@@ -230,12 +237,71 @@ def _dim_menu(ident, name, label, value, sun, sun_word, sun_name, start, sun_kno
     return out + '</select>'
 
 
-def settings_page(s, note=None, error=None, bad_name=None, disks=False):
+def _meter(label, ident):
+    return (f'<div class="meter"><div class="t"><span>{label}</span><span id="{ident}"></span></div>'
+            f'<div class="mbar"><i id="{ident}-bar"></i></div></div>')
+
+
+def mac_page(settings_body, disks):
+    """The page once the Mac runs: its screen in a platinum case (web_screen.js,
+    mac_screen.py) beside the Settings and Disks windows, stacked on a narrow
+    screen. The ESP32's mac_page, with the Pi in System Stats."""
+    disks_window = ('<div class="win" id="disks"><div class="bar"><h1>Disks</h1></div>'
+                    '<div class="body" id="dbody"></div></div>') if disks else ''
+    disks_script = (f'<script>{DISKS_JS}\nMiniDisks.window(document.getElementById("dbody"));</script>'
+                    if disks else '')
+    return (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        '<meta name="color-scheme" content="light"><title>Macintosh Mini</title>'
+        f'<style>{STYLE}{SCREEN_STYLE}{DISKS_STYLE}</style></head><body>'
+        '<div id="desk"><div id="mac"><div class="bezel">'
+        '<div id="shot"><canvas id="scr" width="640" height="480" tabindex="0" '
+        'aria-label="The Mac\'s screen"></canvas>'
+        '<div id="pill"></div></div><div class="chin"><i id="led"></i></div></div>'
+        # The buttons under the screen, each with a line icon drawn for this page
+        f'<div class="tools"><button id="restart" type="button">{ICON}'
+        '<path d="M13.2 8.6A5.3 5.3 0 1 1 11.6 4"/><path d="M12.2 1.6v2.9H9.3"/></svg>'
+        f'<span>Restart</span></button><button id="cmd" type="button">{ICON}'
+        '<path d="M6 6V4.3A1.8 1.8 0 1 0 4.3 6H11.7A1.8 1.8 0 1 0 10 4.3V11.7A1.8 1.8 0 1 0 11.7 10H4.3'
+        'A1.8 1.8 0 1 0 6 11.7Z"/></svg>'
+        f'<span>Command</span></button><button id="fs" type="button">{ICON}'
+        '<path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>'
+        f'<span>Full Screen</span></button><button id="kb" type="button">{ICON}'
+        '<rect x="1.5" y="4" width="13" height="8.5" rx="1.5"/>'
+        '<path d="M4.5 7h.01M7 7h.01M9.5 7h.01M12 7h.01M5 9.8h6"/></svg>'
+        f'<span>Keyboard</span></button><button id="about" type="button">{ICON}'
+        '<path d="M3 13.5V9M8 13.5V3M13 13.5V6.5"/></svg>'
+        '<span>System Stats</span></button></div></div>'
+        '<div id="right"><div class="win" id="set"><div class="bar"><h1>Settings</h1></div>'
+        f'<div class="body">{settings_body}</div></div>{disks_window}</div></div>'
+        '<input id="kbin" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" '
+        'aria-hidden="true"><textarea id="clipin" aria-hidden="true" tabindex="-1"></textarea>'
+        '<dialog id="ask"><p>Restart your Mac? Anything not saved will be lost.</p>'
+        '<div class="acts"><button id="no" type="button">Cancel</button>'
+        '<button id="yes" class="dflt" type="button" autofocus>Restart</button></div></dialog>'
+        # System Stats: web_screen.js fills it from /about.json while it's open. Two
+        # boxes: Mac OS, inside the emulator, and the Pi that runs it
+        '<dialog id="aboutd" class="about" aria-labelledby="abt"><div class="bar">'
+        '<h1 id="abt">System Stats</h1></div><div class="body">'
+        '<fieldset class="grp"><legend>Mac OS</legend>'
+        + _meter('Processor <span class="muted" id="a-cpu"></span>', 'a-mbusy')
+        + '</fieldset><fieldset class="grp"><legend>Raspberry Pi</legend>'
+        + _meter('Processor', 'a-ebusy') + _meter('Memory', 'a-emem') + _meter('SD card', 'a-sd')
+        + '<div class="r"><span>Uptime</span><span class="v" id="a-up"></span></div>'
+        '<div class="r"><span>Wi-Fi</span><span class="v" id="a-wifi"></span></div></fieldset>'
+        '<div class="foot"><span class="muted" id="a-ver"></span>'
+        '<button id="aok" class="dflt" type="button" autofocus>OK</button></div></div></dialog>'
+        f'<script>{SCREEN_JS}</script>{disks_script}</body></html>')
+
+
+def settings_page(s, note=None, error=None, bad_name=None, disks=False, screen=False):
     """The Settings window: two group boxes of rows, as in a control panel,
     the second titled by its checkbox. `s` is mac_settings.Settings.read().
     How the last save went is a toast; bad_name is a name that wasn't taken,
     shown again to be put right. Saving happens in place (web_settings.js).
-    With `disks`, the Disks window (web_disks.js) goes under it."""
+    With `disks`, the Disks window (web_disks.js) goes under it; with
+    `screen`, both go beside the Mac's screen (mac_page)."""
     esc = html.escape
     chimes = ''.join(f'<option value="{esc(f)}"{" selected" if f == s["chime"] else ""}>{esc(n)}</option>'
                      for f, n in s['chimes'])
@@ -244,7 +310,9 @@ def settings_page(s, note=None, error=None, bad_name=None, disks=False):
         zones.insert(0, s['zone'])     # never show (and then save) a zone that isn't the Mini's
     zone_options = ''.join(f'<option{" selected" if z == s["zone"] else ""}>{esc(z)}</option>'
                            for z in zones)
-    version = f'<span class="muted">Version {esc(s["version"])}</span>' if s['version'] else ''
+    # Beside the screen, the version is in System Stats
+    version = (f'<span class="muted">Version {esc(s["version"])}</span>'
+               if s['version'] and not screen else '')
     body = (
         _toast(note, error)
         + '<p id="said" class="vh" role="status"></p>'     # what web_settings.js's notes say, read out
@@ -275,6 +343,8 @@ def settings_page(s, note=None, error=None, bad_name=None, disks=False):
         f'<p class="gnote" id="gnote">{esc(s["note"])}</p></fieldset>'
         f'<div class="foot">{version}<button class="dflt" type="submit">Save</button></div>'
         f'</form><script>{SETTINGS_JS}</script>')
+    if screen:
+        return mac_page(body, disks)
     if not disks:
         return page('Settings', body)
     return page('Settings', body, head=f'<style>{DISKS_STYLE}</style>', more=(
@@ -357,6 +427,51 @@ class Handler(BaseHTTPRequestHandler):
         """The Mac's disks, where there's a Settings page to show them on."""
         return getattr(self.server.controller, 'disks', None) if settings else None
 
+    def _screen(self, settings):
+        """The Mac's screen, where there's a Settings page to show it on."""
+        return getattr(self.server.controller, 'screen', None) if settings else None
+
+    def _settings_page(self, settings, **kw):
+        return settings_page(settings.read(), disks=self._disks(settings) is not None,
+                             screen=self._screen(settings) is not None, **kw)
+
+    def _about(self, ctl, settings):
+        """System Stats, for web_screen.js: sizes in bytes as [free, all], the
+        signal in dBm, busy in percent. mac: the emulator (its share of one
+        core); esp: the Pi itself, under the name the ESP32's page uses."""
+        stats = ctl.system.stats(ctl.config.home)
+        cpu = 0
+        try:
+            if ctl.config.emulator == 'basilisk':
+                with open(ctl.config.prefs, errors='replace') as f:
+                    for line in f:
+                        if line.startswith('cpu '):
+                            cpu = int(line.split()[1])
+        except (OSError, ValueError, IndexError):
+            pass
+        out = {'up': stats['up'],
+               'mac': {'cpu': cpu, 'on': ctl.system.emulator_running(), 'busy': stats['mac_busy']},
+               'esp': {'busy': stats['busy'], 'mem': stats['mem']}, 'sd': stats['sd'],
+               'version': settings.version(), 'radio': ''}
+        try:
+            name, signal, address = settings.parts[1].Wifi().read()
+            if name:
+                out['wifi'] = {'ssid': name.decode('utf-8', 'replace'), 'rssi': signal, 'ip': address}
+        except Exception:   # no Wi-Fi to ask: the page says "Not connected"
+            pass
+        return self._json(out)
+
+    def _screen_socket(self, screen):
+        """/screen: the page's WebSocket (mac_screen.py). Unlike a form, a
+        socket isn't kept to its own site by the browser, so who opened it has
+        to be said (Origin) and has been checked."""
+        import mac_screen
+        key = self.headers.get('Sec-WebSocket-Key')
+        if (self.headers.get('Upgrade') or '').lower() != 'websocket' or not key or not self.headers.get('Origin'):
+            return self._send(400, page('Not here', '<p>That address is for the page itself.</p>'))
+        self.close_connection = True
+        mac_screen.serve_page(screen, self.connection, key)
+
     def _number(self, header):
         try:
             return max(0, int(self.headers.get(header) or 0))
@@ -396,6 +511,10 @@ class Handler(BaseHTTPRequestHandler):
     def _disks_copy(self, disks):
         from mac_disks import DiskError
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        # Only from the Disks window, which was told the key: a browser asks for a
+        # link on any other site's page without saying where it's from
+        if not hmac.compare_digest(query.get('key', [''])[0].encode(), disks.key.encode()):
+            return self._send(403, page('Not here', "<p>Open the Mini's own page to copy a disk.</p>"))
         try:
             name, f = disks.copy_open(query.get('file', [''])[0])
         except DiskError as e:
@@ -410,6 +529,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Cache-Control', 'no-store')
             self.end_headers()
             self.close_connection = True                    # its end is the end of the disk
+            self.connection.settimeout(COPY_STALL_S)        # (a timeout is an OSError)
             if self.command != 'HEAD':
                 for block in disks.copy_blocks(f):
                     self.wfile.write(block)
@@ -444,9 +564,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, json.dumps(out), kind='application/json')
         if go:
             return self._send(302, '', {'Location': go})
-        return self._send(200, settings_page(settings.read(), note=None if error else 'Saved',
-                                             error=error, bad_name=bad_name,
-                                             disks=self._disks(settings) is not None))
+        return self._send(200, self._settings_page(settings, note=None if error else 'Saved',
+                                                   error=error, bad_name=bad_name))
 
     def do_HEAD(self):
         self.do_GET()
@@ -469,8 +588,13 @@ class Handler(BaseHTTPRequestHandler):
         if settings and path == '/':
             # Saved under a new name: the page moved to it, and says so there
             saved = urllib.parse.urlsplit(self.path).query == 'saved'
-            return self._send(200, settings_page(settings.read(), note='Saved' if saved else None,
-                                                 disks=self._disks(settings) is not None))
+            return self._send(200, self._settings_page(settings, note='Saved' if saved else None))
+        if self._screen(settings) and path in ('/screen', '/about.json'):
+            if not self._own_page(settings):
+                return self._send(403, page('Not here', "<p>Open the Mini's own page to see its screen.</p>"))
+            if path == '/about.json':
+                return self._about(ctl, settings)
+            return self._screen_socket(self._screen(settings))
         if self._disks(settings) and path in ('/disks.json', '/disks/copy'):
             # Not for another site's page to read, or to pause the Mac with
             if not self._own_page(settings):
