@@ -6,7 +6,9 @@ Description=Macintosh Mini: which main board is fitted
 # then waits for this answer before it opens the dial. On the boards before
 # rev 2027.01 this reads three pins and is done.
 DefaultDependencies=no
-After=local-fs.target systemd-udevd.service
+After=local-fs.target systemd-udevd.service sys-kernel-config.mount
+# On a rev 2027.01 board it loads an overlay, which needs configfs mounted.
+Wants=sys-kernel-config.mount
 Before=button-handler.service mini-battery.service sysinit.target shutdown.target
 Conflicts=shutdown.target
 

@@ -812,6 +812,13 @@ class BoardSetting(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         return state.read_text()
 
+    def test_written_before_any_helper_file_lands(self):
+        # An install that stops partway must not look, on the next run, like
+        # a Mini from before rev 2027.01: that run would pin a new board.
+        fn = function('install_gpio_helpers')
+        self.assertLess(fn.index('write_board_setting'), fn.index('curl '))
+        self.assertLess(fn.index('write_board_setting'), fn.index('sudo install'))
+
     def test_written_before_the_check_first_runs(self):
         fn = function('install_gpio_helpers')
         self.assertLess(fn.index('write_board_setting'),

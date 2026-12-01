@@ -41,7 +41,10 @@
                     gpio-controller;
                     #gpio-cells = <2>;
                     interrupt-parent = <&gpio>;
-                    interrupts = <27 2>;    // INT, falling edge
+                    // INT is a level, low until the chip is read. Asking
+                    // for the level (8), not the falling edge, means a
+                    // change that lands mid-read can't be missed.
+                    interrupts = <27 8>;
                     gpio-line-names = "DIAL_B", "DIAL_A", "SW2", "SW1",
                                       "CHG_FULL", "CHG_CHARGING", "", "";
                 };

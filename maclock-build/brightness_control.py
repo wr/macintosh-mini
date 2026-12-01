@@ -89,6 +89,7 @@ TRANSITION = [
 # dial isn't sampled all the time there: the chip says when a contact moves,
 # and it is sampled every POLL_S from then until it has been still this long.
 DIAL_QUIET_S = 0.05
+DIAL_RETRY_S = 5.0     # how often to look again for an input chip that wouldn't open
 
 level = 100    # dial position, 0-100
 h = None
@@ -338,10 +339,13 @@ class ChipDial:
 
 
 class NoDial:
-    """No dial could be opened. The backlight, the night schedule and Mac
-    OS's brightness slider still work."""
+    """No dial to read. The backlight, the night schedule and Mac OS's
+    brightness slider still work."""
 
     h = None
+
+    def __init__(self, retry=False):
+        self.retry = retry      # worth another try later (see main)
 
     def read(self):
         return 0
@@ -353,32 +357,38 @@ class NoDial:
         time.sleep(POLL_S if busy else CONTROL_POLL_S)
 
 
-def open_dial(lg, board=mini_board):
-    """The dial, wherever it is. The Pi's own pins unless mini_board.py found
-    a rev 2027.01 board and its input chip opens; any doubt means the Pi's
-    pins. Never raises: a Mini with no dial still needs its backlight."""
-    if board is not None and board.answer() == board.NEW:
-        handle = None
-        try:
-            found = board.find_chip(lg)
-            if found is not None:
-                handle = found[0]
-                return ChipDial(lg, handle, board.LINE_DIAL_A, board.LINE_DIAL_B)
-        except Exception as e:
-            print(f"Input chip: {e}", flush=True)
-            if handle is not None:
-                lg.gpiochip_close(handle)
-        print("Rev 2027.01 board, but its input chip won't open; "
-              "trying the Pi's own pins", flush=True)
+def open_dial(lg, answer, board=mini_board, quiet=False):
+    """The dial, wherever mini_board.py says it is (answer).
+
+    An older board, or no answer: the Pi's own pins, exactly as before,
+    errors and all, so systemd starts this again if they can't be had.
+    A rev 2027.01 board: its input chip and never the Pi's pins, which are
+    the chip's bus there. If the chip won't open, carry on without a dial
+    and say it's worth trying again; if it never answered at start-up,
+    carry on without one. The backlight must stay up either way.
+    """
+    if board is None or answer not in (board.NEW, board.NO_CHIP):
+        return PinDial(lg, lg.gpiochip_open(0))
+    if answer == board.NO_CHIP:
+        if not quiet:
+            print("Rev 2027.01 interposer, but the input chip didn't answer "
+                  "at start-up: no dial", flush=True)
+        return NoDial()
     handle = None
     try:
-        handle = lg.gpiochip_open(0)
-        return PinDial(lg, handle)
+        found = board.find_chip(lg)
+        if found is not None:
+            handle = found[0]
+            return ChipDial(lg, handle, board.LINE_DIAL_A, board.LINE_DIAL_B)
+        if not quiet:
+            print("Rev 2027.01 board, but its input chip won't open: "
+                  "no dial for now", flush=True)
     except Exception as e:
-        print(f"No dial: {e}", flush=True)
+        if not quiet:
+            print(f"Input chip: {e}: no dial for now", flush=True)
         if handle is not None:
             lg.gpiochip_close(handle)
-        return NoDial()
+    return NoDial(retry=True)
 
 
 def cleanup(*_):
@@ -403,7 +413,9 @@ def main():
     pwm_dir = open_backlight()
     set_backlight(level)
 
-    dial = open_dial(lgpio)
+    # Asked once: the answer stands until the next start-up.
+    board = mini_board.answer() if mini_board is not None else None
+    dial = open_dial(lgpio, board)
     h = dial.h
 
     settings = NightSettings()
@@ -429,6 +441,7 @@ def main():
     next_control = 0.0
     last_tick = time.monotonic()
     last_duty = duty_for(level)
+    next_dial_try = time.monotonic() + DIAL_RETRY_S
 
     try:
         while True:
@@ -457,6 +470,15 @@ def main():
                 last_dir = 0
 
             now = time.monotonic()
+            if dial.h is None and dial.retry and now >= next_dial_try:
+                next_dial_try = now + DIAL_RETRY_S
+                again = open_dial(lgpio, board, quiet=True)
+                if again.h is not None:
+                    dial, h = again, again.h
+                    encoded = dial.read()
+                    accum = 0
+                    print("The input chip opened: the dial is back", flush=True)
+
             if now >= next_control:
                 next_control = now + CONTROL_POLL_S
                 sent = read_control(control) if control else None

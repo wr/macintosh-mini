@@ -1842,6 +1842,11 @@ EOF
   }
 
   install_gpio_helpers() {
+    # First, before any of this Mac's helper files exist: if the install stops
+    # partway, the next run finds this line and keeps it. Without it, that run
+    # would see brightness-control.service on disk, take this for a Mini set
+    # up before rev 2027.01, and pin it to the older boards.
+    write_board_setting || return $?
     curl -fL --retry 3 -o /tmp/night_schedule.py "$REPO_RAW/maclock-build/night_schedule.py" || return $?
     sudo install -m644 /tmp/night_schedule.py /usr/local/bin/night_schedule.py || return $?
     for f in mini_board.py mini_battery.py brightness_control.py button_handler.py; do
@@ -1854,7 +1859,6 @@ EOF
       sudo install -m644 "/tmp/$f" "/etc/systemd/system/$f" || return $?
     done
     write_night_conf || return $?
-    write_board_setting || return $?
     sudo systemctl daemon-reload
     # reenable, not enable: the unit moved from multi-user.target to
     # sysinit.target, and plain enable only adds the new symlink.

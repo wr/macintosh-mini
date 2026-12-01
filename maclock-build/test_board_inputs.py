@@ -70,14 +70,14 @@ def board(answer, chip=True, raises=False):
             raise OSError('gpiochip went away')
         return (CHIP, 3) if chip else None
     return types.SimpleNamespace(
-        NEW=mb.NEW, answer=lambda: answer, find_chip=find_chip,
+        NEW=mb.NEW, NO_CHIP=mb.NO_CHIP, answer=lambda: answer, find_chip=find_chip,
         LINE_SW1=mb.LINE_SW1, LINE_SW2=mb.LINE_SW2,
         LINE_DIAL_A=mb.LINE_DIAL_A, LINE_DIAL_B=mb.LINE_DIAL_B)
 
 
-def quiet(func, *args):
+def quiet(func, *args, **kwargs):
     with contextlib.redirect_stdout(io.StringIO()):
-        return func(*args)
+        return func(*args, **kwargs)
 
 
 PI_BUTTONS = (PI, {bh.BTN1_PIN: 27, bh.BTN2_PIN: 26}, 'up')
@@ -92,61 +92,86 @@ class Buttons(unittest.TestCase):
         # An older install's button_handler.py, updated on its own.
         self.assertEqual(bh.open_buttons(FakeLg(), None), PI_BUTTONS)
 
+    def test_no_answer_or_an_odd_one_is_the_older_board(self):
+        for answer in ('', 'auto', None):
+            self.assertEqual(bh.open_buttons(FakeLg(), board(answer)),
+                             PI_BUTTONS, answer)
+
     def test_new_board(self):
         h, lines, pull = bh.open_buttons(FakeLg(), board(mb.NEW))
         self.assertEqual(h, CHIP)
         self.assertEqual(lines, {bh.BTN1_PIN: 3, bh.BTN2_PIN: 2})   # SW1, SW2
         self.assertEqual(pull, 0)       # the chip pulls up, not the Pi
 
-    def test_new_board_but_no_chip_falls_back(self):
-        got = quiet(bh.open_buttons, FakeLg(), board(mb.NEW, chip=False))
-        self.assertEqual(got, PI_BUTTONS)
+    def test_new_board_never_falls_back_to_the_pi_pins(self):
+        # On that board GPIO 27 is the chip's INT line. Read as button 1 it
+        # would shut the Mac down when the dial turned. Fail, and let
+        # systemd try again.
+        for b in (board(mb.NEW, chip=False), board(mb.NEW, raises=True)):
+            lg = FakeLg()
+            with self.assertRaises((RuntimeError, OSError)):
+                bh.open_buttons(lg, b)
+            self.assertEqual(lg.claims, [])
 
-    def test_new_board_but_the_lookup_fails_falls_back(self):
-        got = quiet(bh.open_buttons, FakeLg(), board(mb.NEW, raises=True))
-        self.assertEqual(got, PI_BUTTONS)
-
-    def test_anything_but_an_exact_answer_is_the_older_board(self):
-        for answer in (mb.NO_CHIP, '', 'auto'):
-            self.assertEqual(bh.open_buttons(FakeLg(), board(answer)),
-                             PI_BUTTONS, answer)
+    def test_silent_chip_means_no_buttons_at_all(self):
+        lg = FakeLg()
+        self.assertIsNone(bh.open_buttons(lg, board(mb.NO_CHIP)))
+        self.assertEqual(lg.claims, [])
 
 
 class WhereTheDialIs(unittest.TestCase):
 
     def test_older_board(self):
         lg = FakeLg()
-        dial = bc.open_dial(lg, board(mb.OLD))
+        dial = bc.open_dial(lg, mb.OLD, board(mb.OLD))
         self.assertIsInstance(dial, bc.PinDial)
         self.assertEqual(lg.claims, [(PI, 11, 'up'), (PI, 10, 'up')])
 
     def test_no_mini_board_module(self):
-        self.assertIsInstance(bc.open_dial(FakeLg(), None), bc.PinDial)
+        self.assertIsInstance(bc.open_dial(FakeLg(), None, None), bc.PinDial)
+
+    def test_older_board_whose_pins_are_taken_fails_as_it_always_did(self):
+        # systemd starts the helper again in 2 s; it must not settle for no
+        # dial on a board whose dial is on these pins.
+        with self.assertRaises(OSError):
+            bc.open_dial(FakeLg(pi_pins_busy=True), mb.OLD, board(mb.OLD))
 
     def test_new_board(self):
         lg = FakeLg()
-        dial = bc.open_dial(lg, board(mb.NEW))
+        dial = bc.open_dial(lg, mb.NEW, board(mb.NEW))
         self.assertIsInstance(dial, bc.ChipDial)
         self.assertEqual(lg.claims, [(CHIP, 1, 0), (CHIP, 0, 0)])   # A, B
 
-    def test_new_board_but_no_chip_falls_back(self):
-        dial = quiet(bc.open_dial, FakeLg(), board(mb.NEW, chip=False))
-        self.assertIsInstance(dial, bc.PinDial)
-
-    def test_new_board_but_its_lines_wont_open_falls_back(self):
-        lg = FakeLg(chip_claims_fail=True)
-        dial = quiet(bc.open_dial, lg, board(mb.NEW))
-        self.assertIsInstance(dial, bc.PinDial)
-        self.assertIn(CHIP, lg.closed)
-
-    def test_nothing_opens_still_gives_a_backlight(self):
-        # The new board's bus holds the Pi's pins and the chip is silent.
-        lg = FakeLg(pi_pins_busy=True)
-        dial = quiet(bc.open_dial, lg, board(mb.NO_CHIP))
+    def test_new_board_but_no_chip_waits_for_it_without_the_pi_pins(self):
+        lg = FakeLg()
+        dial = quiet(bc.open_dial, lg, mb.NEW, board(mb.NEW, chip=False))
         self.assertIsInstance(dial, bc.NoDial)
+        self.assertTrue(dial.retry)
+        self.assertEqual(lg.claims, [])
+
+    def test_new_board_but_its_lines_wont_open(self):
+        lg = FakeLg(chip_claims_fail=True)
+        dial = quiet(bc.open_dial, lg, mb.NEW, board(mb.NEW))
+        self.assertIsInstance(dial, bc.NoDial)
+        self.assertTrue(dial.retry)
+        self.assertIn(CHIP, lg.closed)
+        self.assertEqual(lg.claims, [])
+
+    def test_the_chip_coming_back_gives_the_dial_back(self):
+        lg = FakeLg()
+        self.assertIsInstance(
+            quiet(bc.open_dial, lg, mb.NEW, board(mb.NEW, chip=False)), bc.NoDial)
+        again = bc.open_dial(lg, mb.NEW, board(mb.NEW), quiet=True)
+        self.assertIsInstance(again, bc.ChipDial)
+
+    def test_silent_chip_means_no_dial_and_no_retry(self):
+        lg = FakeLg()
+        dial = quiet(bc.open_dial, lg, mb.NO_CHIP, board(mb.NO_CHIP))
+        self.assertIsInstance(dial, bc.NoDial)
+        self.assertFalse(dial.retry)
         self.assertIsNone(dial.h)
         self.assertFalse(dial.active(0.0))
-        self.assertIn(PI, lg.closed)
+        self.assertEqual(lg.claims, [])     # the backlight still runs
 
 
 class PinDialReads(unittest.TestCase):

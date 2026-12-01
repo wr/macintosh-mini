@@ -79,10 +79,12 @@ open the display. Reading the whole window costs 45 ms on a Zero 2 W; the memory
   on I²C) is not on `main`: it isn't built or tested. Its Pi software is, behind a check, and has
   never run on one. GPIO 10, 11 and 27 mean different things on the two boards: the dial and a
   button up to 2026.11, SDA, SCL and INT on 2027.01. `mini_board.py` decides at start-up from the
-  2027.01 interposer's pull-ups (older boards have none) and only then loads `maclock-2027.dts`;
-  that overlay never goes in `config.txt`. Any doubt means an older board, and the helpers fall
-  back to the Pi's pins. `BOARD` in `/etc/macintosh-mini.conf` overrides it; updates pin
-  existing Minis to `2026.11` so they are never checked.
+  2027.01 interposer's pull-ups on SDA and SCL (older boards have none; INT isn't tested, the
+  chip holds it low while the Mac is off) and only then loads `maclock-2027.dts`; that overlay
+  never goes in `config.txt`. Any doubt before the pull-ups are found means an older board and
+  the Pi's pins. Once they are found the helpers never use the Pi's pins, chip or no chip: read
+  as the old power button, INT would shut the Mac down. `BOARD` in `/etc/macintosh-mini.conf`
+  overrides the check; updates pin existing Minis to `2026.11` so they are never checked.
 
 ## KiCad
 Three tools, three jobs:

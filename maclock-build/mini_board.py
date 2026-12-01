@@ -16,17 +16,24 @@
 # The rule: an older Mini is never touched beyond three pin reads, and any
 # doubt means "older board".
 #
-#   1. The 2027.01 interposer has pull-up resistors on all three pins. The
+#   1. The 2027.01 interposer has pull-up resistors on SDA and SCL. The
 #      older boards have none: nothing on them can drive those pins high. So
-#      with the Pi's pull-downs on, all three reading high, every time, means
-#      the new interposer. Anything else is an older board, and that is the
-#      end of it: no I2C, no driver.
+#      with the Pi's pull-downs on, both reading high, every time, means the
+#      new interposer. Anything else is an older board, and that is the end
+#      of it: no I2C, no driver. INT has a pull-up too but is not part of
+#      the test: the input chip runs from the battery even while the Mac is
+#      off, and holds INT low after any change until it is read.
 #   2. Only then is the bus loaded (maclock-2027.dts). The kernel's driver
 #      asks the chip itself; if it doesn't answer, say so and stop.
 #
 # The answer goes in /run/maclock/board for brightness_control.py,
-# button_handler.py and mini_battery.py, which use the old pins unless it
-# says 2027.01.
+# button_handler.py and mini_battery.py:
+#   2026.11          the Pi's own pins, as ever (also when there's no answer)
+#   2027.01          the input chip, and never the Pi's pins
+#   2027.01-no-chip  the new interposer but a silent chip: no pins at all.
+#                    On that hardware GPIO 27 is the chip's INT line, and
+#                    reading it as the old power button would shut the Mac
+#                    down the moment the chip woke and anything changed.
 #
 # BOARD in /etc/macintosh-mini.conf overrides step 1:
 #   BOARD=auto      (or no line) check as above
@@ -59,9 +66,15 @@ SDA_PIN = 10
 SCL_PIN = 11
 INT_PIN = 27
 LINK_PINS = (SDA_PIN, SCL_PIN, INT_PIN)
+PULLUP_PINS = (SDA_PIN, SCL_PIN)      # the two that step 1 reads
+
+SERVICE_FILE = '/etc/systemd/system/mini-board.service'
 
 OVERLAY = 'maclock-2027'
 CHIP_LABEL_END = '-0020'      # the kernel names the chip "<bus>-0020"
+# ...and so it would any other chip at that address, so the lines' names,
+# which only maclock-2027.dts gives, say that it is ours.
+CHIP_LINE_NAMES = {0: 'DIAL_B', 1: 'DIAL_A'}
 GAUGE_ADDR = 0x36
 
 # The input chip's lines, from the rev 2027.01 board's README (that board
@@ -112,27 +125,31 @@ def setting(path=CONF):
 
 
 def read_board(path=BOARD_FILE):
-    """What the check decided. Only an exact '2027.01' means the new board:
-    a missing file, an empty one or anything else is an older board."""
+    """What the check decided: 2027.01 and 2027.01-no-chip only when the
+    file says exactly that. A missing file, an empty one or anything else is
+    an older board."""
     try:
         with open(path) as f:
             value = f.read().strip()
     except OSError:
         return OLD
-    return NEW if value == NEW else OLD
+    return value if value in (NEW, NO_CHIP) else OLD
 
 
 def answer(conf=CONF, path=BOARD_FILE, wait_s=None, sleep=time.sleep,
-           clock=time.monotonic):
+           clock=time.monotonic, service=SERVICE_FILE):
     """For the helpers: which board, waiting a little for the check to
     finish if it hasn't yet. A Mini pinned to the older boards doesn't wait,
-    and no answer in time is an older board.
+    nor does one where the check's service was never installed, and no
+    answer in time is an older board.
 
     brightness_control.py starts as early as the check does and must not
     hold the backlight up for it, so it lights the screen and then asks.
     """
     if setting(conf) == OLD:
         return OLD
+    if service is not None and not os.path.exists(service):
+        return read_board(path)     # nobody is going to answer: don't wait
     deadline = clock() + (ANSWER_WAIT_S if wait_s is None else wait_s)
     while not os.path.exists(path) and clock() < deadline:
         sleep(ANSWER_POLL_S)
@@ -147,10 +164,10 @@ def write_board(value, path=BOARD_FILE):
     os.replace(tmp, path)
 
 
-def set_pulls(lg, h, pull, quiet=False):
-    """Leave the three pins with this pull. The Pi keeps a pin's pull after
-    the pin is let go, so claim, set and release."""
-    for pin in LINK_PINS:
+def set_pulls(lg, h, pull, pins=LINK_PINS, quiet=False):
+    """Leave these pins with this pull. The Pi keeps a pin's pull after the
+    pin is let go, so claim, set and release."""
+    for pin in pins:
         try:
             lg.gpio_claim_input(h, pin, pull)
             lg.gpio_free(h, pin)
@@ -160,22 +177,22 @@ def set_pulls(lg, h, pull, quiet=False):
 
 
 def has_pullups(lg, h, sleep=time.sleep):
-    """Step 1: True only if all three pins read high against the Pi's
-    pull-downs, every time. False if any read low. None if they could not
-    be read at all, which the caller also treats as an older board."""
+    """Step 1: True only if SDA and SCL both read high against the Pi's
+    pull-downs, every time. False if either read low. None if they could
+    not be read at all, which the caller also treats as an older board."""
     claimed = []
     try:
-        for pin in LINK_PINS:
+        for pin in PULLUP_PINS:
             lg.gpio_claim_input(h, pin, lg.SET_PULL_DOWN)
             claimed.append(pin)
         sleep(PULL_SETTLE_S)
         for _ in range(PULL_READS):
-            if any(lg.gpio_read(h, pin) != 1 for pin in LINK_PINS):
+            if any(lg.gpio_read(h, pin) != 1 for pin in PULLUP_PINS):
                 return False
             sleep(PULL_READ_GAP_S)
         return True
     except Exception as e:
-        log(f'mini-board: could not read GPIO 10, 11 and 27 ({e}); '
+        log(f'mini-board: could not read GPIO 10 and 11 ({e}); '
             'taking this for a board before rev 2027.01')
         return None
     finally:
@@ -194,6 +211,18 @@ def chip_label(lg, h):
     return str(label)
 
 
+def is_ours(lg, h):
+    """Whether this gpiochip's lines carry the names maclock-2027.dts gives
+    the input chip. Some other chip at 0x20 has other names, or none."""
+    for line, want in CHIP_LINE_NAMES.items():
+        name = lg.gpio_get_line_info(h, line)[3]
+        if isinstance(name, bytes):
+            name = name.decode('ascii', 'replace')
+        if name != want:
+            return False
+    return True
+
+
 def find_chip(lg):
     """The input chip's gpiochip: (handle, I2C bus number), or None. The
     caller owns the handle."""
@@ -204,7 +233,7 @@ def find_chip(lg):
             continue
         try:
             label = chip_label(lg, h)
-            if label.endswith(CHIP_LABEL_END):
+            if label.endswith(CHIP_LABEL_END) and is_ours(lg, h):
                 return h, int(label[:-len(CHIP_LABEL_END)])
         except Exception:
             pass
@@ -269,7 +298,7 @@ def decide(lg, choice, run=subprocess.run, sleep=time.sleep,
         return OLD
 
     # Already set up, if this ran earlier since the Pi started: the kernel
-    # holds the three pins then, so they can't be read again.
+    # holds the pins then, so they can't be read again.
     bus = chip_bus(lg)
     if bus is None:
         h = lg.gpiochip_open(0)
@@ -277,16 +306,17 @@ def decide(lg, choice, run=subprocess.run, sleep=time.sleep,
             if choice == 'auto':
                 found = has_pullups(lg, h, sleep)
                 if not found:
-                    # Put the pins back as the dial and button expect them.
+                    # Put the two pins back as the dial expects them.
                     # Unreadable usually means the helpers already hold
                     # them, as on an installer re-run: nothing to put back.
-                    set_pulls(lg, h, lg.SET_PULL_UP, quiet=found is None)
+                    set_pulls(lg, h, lg.SET_PULL_UP, PULLUP_PINS,
+                              quiet=found is None)
                     if found is False:
-                        log('mini-board: no pull-ups on GPIO 10, 11 and 27: '
+                        log('mini-board: no pull-ups on GPIO 10 and 11: '
                             'a board before rev 2027.01')
                     return OLD
                 set_pulls(lg, h, lg.SET_PULL_NONE)
-                log('mini-board: pull-ups on GPIO 10, 11 and 27: '
+                log('mini-board: pull-ups on GPIO 10 and 11: '
                     'the rev 2027.01 interposer')
             else:
                 # Wired by hand, perhaps without the three resistors.
@@ -296,14 +326,24 @@ def decide(lg, choice, run=subprocess.run, sleep=time.sleep,
         finally:
             lg.gpiochip_close(h)
 
-        if not load_overlay(run):
-            log(f'mini-board: could not load the {OVERLAY} overlay')
-        bus = wait_for_chip(lg, sleep, clock)
-    if bus is None:
-        unload_overlay(run)
-        log('mini-board: rev 2027.01 interposer, but the input chip is not '
-            'answering. It runs from the battery: is one connected? '
-            'No dial or buttons until it does.')
+    # From here on this is the new interposer (or the owner says so), where
+    # GPIO 27 is the chip's INT line. Whatever goes wrong now, the answer
+    # must not send the helpers back to the Pi's pins.
+    try:
+        if bus is None:
+            if not load_overlay(run):
+                log(f'mini-board: could not load the {OVERLAY} overlay')
+            bus = wait_for_chip(lg, sleep, clock)
+        if bus is None:
+            unload_overlay(run)
+            log('mini-board: rev 2027.01 interposer, but the input chip is '
+                'not answering. It runs from the battery: is one connected? '
+                'No dial or buttons until the next start-up with it '
+                'answering.')
+            return NO_CHIP
+    except Exception as e:
+        log(f'mini-board: could not set up the input chip ({e}). '
+            'No dial or buttons.')
         return NO_CHIP
 
     try:

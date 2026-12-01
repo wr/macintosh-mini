@@ -28,11 +28,12 @@ class FakePi:
 
     SET_PULL_UP, SET_PULL_DOWN, SET_PULL_NONE = 'up', 'down', 'none'
 
-    def __init__(self, pullups=(), closed=(), chip=True, busy=()):
+    def __init__(self, pullups=(), closed=(), chip=True, busy=(), foreign=False):
         self.pullups = set(pullups)
         self.closed = closed
         self.chip = chip
         self.busy = set(busy)          # pins some other program holds
+        self.foreign = foreign         # some other expander at 0x20, on bus 1
         self.pull = {}                 # pin -> the pull it was last given
         self.claimed = set()
         self.overlay = False
@@ -61,6 +62,8 @@ class FakePi:
     def gpiochip_open(self, n):
         if n == 0:
             return 100
+        if n == 1 and self.foreign:
+            return 101
         if n == 2 and self.overlay and self.chip:
             return 102
         raise OSError('no such gpiochip')
@@ -71,7 +74,16 @@ class FakePi:
     def gpio_get_chip_info(self, h):
         if h == 100:
             return (0, 54, 'gpiochip0', 'pinctrl-bcm2835')
-        return (0, 8, 'gpiochip2', '3-0020')
+        if h == 101:
+            return [0, 8, 'gpiochip1', '1-0020']
+        return [0, 8, 'gpiochip2', '3-0020']
+
+    def gpio_get_line_info(self, h, line):
+        # As lgpio gives it on a Pi: [status, offset, flags, name, user].
+        names = {100: 'GPIO%d' % line, 101: '',
+                 102: ['DIAL_B', 'DIAL_A', 'SW2', 'SW1',
+                       'CHG_FULL', 'CHG_CHARGING', '', ''][line % 8]}
+        return [0, line, 0, names[h], '']
 
     def gpio_claim_input(self, h, pin, pull=0):
         if pin in self.busy or (self.overlay and pin in mb.LINK_PINS):
@@ -118,15 +130,16 @@ GAUGE = {(3, mb.GAUGE_ADDR): {mb.VRESET_REG: [0x96, 0x12]}}   # 3.0 V default
 
 
 class OlderBoards(unittest.TestCase):
-    """Nothing but three pin reads, and the pins left as they were."""
+    """Nothing but reads of two pins, and those pins left as they were."""
 
     def check_untouched(self, pi):
         self.assertEqual(pi.commands, [], 'ran a command on an older board')
         self.assertFalse(pi.overlay)
         self.assertEqual(pi.i2c_writes, [])
         self.assertEqual(pi.claimed, set(), 'left a pin claimed')
-        for pin in mb.LINK_PINS:
+        for pin in mb.PULLUP_PINS:
             self.assertEqual(pi.pull[pin], 'up', f'GPIO {pin} not put back')
+        self.assertNotIn(mb.INT_PIN, pi.pull, 'the button pin was touched')
 
     def test_dial_open(self):
         pi = FakePi()
@@ -144,21 +157,23 @@ class OlderBoards(unittest.TestCase):
         self.assertEqual(decide(pi), mb.OLD)
         self.check_untouched(pi)
 
-    def test_two_pull_ups_are_not_three(self):
-        # Some other wiring with pull-ups on the dial only.
-        pi = FakePi(pullups=(10, 11))
+    def test_another_chip_at_0x20_is_not_the_input_chip(self):
+        # A hand-wired build with some other expander at that address: its
+        # gpiochip is labelled like ours but its lines aren't named like ours.
+        pi = FakePi(foreign=True)
+        pi.i2c = {(1, mb.GAUGE_ADDR): {mb.VRESET_REG: [0x00, 0x00]}}
         self.assertEqual(decide(pi), mb.OLD)
         self.check_untouched(pi)
+        self.assertIsNone(mb.find_chip(pi))
 
     def test_a_pin_in_use_is_an_older_board(self):
         # Seen on a real 2026.11 Mini: the helpers hold the pins when the
         # installer runs again.
-        pi = FakePi(pullups=NEW_INTERPOSER, busy=(27,))
+        pi = FakePi(pullups=NEW_INTERPOSER, busy=(11,))
         self.assertEqual(decide(pi), mb.OLD)
         self.assertEqual(pi.commands, [])
         self.assertEqual(pi.claimed, set())
-        for pin in (10, 11):            # the two it did get are put back
-            self.assertEqual(pi.pull[pin], 'up')
+        self.assertEqual(pi.pull[10], 'up')     # the one it did get is put back
 
     def test_unreadable_pins_are_none_not_false(self):
         pi = FakePi(busy=mb.LINK_PINS)
@@ -187,10 +202,34 @@ class NewBoard(unittest.TestCase):
 
     def test_one_low_read_is_enough_to_say_no(self):
         # Better a Mini that needs BOARD=2027.01 than an older one with a
-        # bus on its dial. Read 7 is GPIO 10 on the third pass.
+        # bus on its dial. Read 7 is GPIO 10 on the fourth pass.
         pi = FakePi(pullups=NEW_INTERPOSER, closed=lambda n: (10,) if n == 7 else ())
         self.assertEqual(decide(pi), mb.OLD)
         self.assertEqual(pi.commands, [])
+
+    def test_int_held_low_is_still_the_new_board(self):
+        # The input chip runs from the battery while the Mac is off. Plug the
+        # charger in then, or nudge the dial, and it holds INT low until it
+        # is read: GPIO 27 reads 0 at the next start-up, pull-up or not.
+        pi = FakePi(pullups=NEW_INTERPOSER, closed=(27,))
+        pi.i2c = {k: dict(v) for k, v in GAUGE.items()}
+        self.assertEqual(decide(pi), mb.NEW)
+        self.assertNotIn(mb.INT_PIN, [p for p in pi.claimed])
+
+    def test_pull_ups_on_the_dial_pins_but_no_chip_is_not_the_older_board(self):
+        # Whatever this is, GPIO 27 may be an INT line: no pins, not the
+        # older board's.
+        pi = FakePi(pullups=(10, 11), chip=False)
+        self.assertEqual(decide(pi), mb.NO_CHIP)
+        self.assertFalse(pi.overlay)
+
+    def test_trouble_after_the_interposer_is_found_never_says_older(self):
+        pi = FakePi(pullups=NEW_INTERPOSER)
+
+        def run(cmd):
+            raise OSError('dtoverlay: not found')
+        got = mb.decide(pi, 'auto', run=run, sleep=pi.sleep, clock=pi.clock)
+        self.assertEqual(got, mb.NO_CHIP)
 
     def test_chip_silent(self):
         # A Pi on its own USB with no battery: the chips have no power.
@@ -281,8 +320,8 @@ class Files(unittest.TestCase):
     def test_read_board_only_trusts_an_exact_answer(self):
         self.assertEqual(mb.read_board(self.path), mb.OLD)      # no file
         for text, want in (('2027.01\n', mb.NEW), ('2026.11\n', mb.OLD),
-                           ('2027.01-no-chip\n', mb.OLD), ('', mb.OLD),
-                           ('2027.01 or so\n', mb.OLD)):
+                           ('2027.01-no-chip\n', mb.NO_CHIP), ('', mb.OLD),
+                           ('2027.01 or so\n', mb.OLD), ('no-chip\n', mb.OLD)):
             self.put(text)
             self.assertEqual(mb.read_board(self.path), want, text)
 
@@ -296,7 +335,8 @@ class Files(unittest.TestCase):
             if now[0] >= 1.0 and not os.path.exists(self.path):
                 self.put('2027.01\n')          # the check finishes
         conf = os.path.join(self.dir.name, 'conf')
-        got = mb.answer(conf, self.path, sleep=sleep, clock=lambda: now[0])
+        got = mb.answer(conf, self.path, sleep=sleep, clock=lambda: now[0],
+                        service=self.dir.name)
         self.assertEqual(got, mb.NEW)
         self.assertLess(now[0], 1.2)
 
@@ -306,9 +346,22 @@ class Files(unittest.TestCase):
         def sleep(s):
             now[0] += s
         conf = os.path.join(self.dir.name, 'conf')
-        got = mb.answer(conf, self.path, sleep=sleep, clock=lambda: now[0])
+        got = mb.answer(conf, self.path, sleep=sleep, clock=lambda: now[0],
+                        service=self.dir.name)
         self.assertEqual(got, mb.OLD)
         self.assertGreaterEqual(now[0], mb.ANSWER_WAIT_S)
+
+    def test_answer_does_not_wait_when_the_check_was_never_installed(self):
+        # The helpers set up by hand, without mini-board.service.
+        def sleep(s):
+            self.fail('waited')
+        conf = os.path.join(self.dir.name, 'conf')
+        gone = os.path.join(self.dir.name, 'mini-board.service')
+        self.assertEqual(mb.answer(conf, self.path, sleep=sleep, service=gone),
+                         mb.OLD)
+        self.put('2027.01\n')                  # but an answer that is there counts
+        self.assertEqual(mb.answer(conf, self.path, sleep=sleep, service=gone),
+                         mb.NEW)
 
     def test_answer_does_not_wait_when_pinned(self):
         conf = os.path.join(self.dir.name, 'conf')
@@ -318,7 +371,8 @@ class Files(unittest.TestCase):
 
         def sleep(s):
             self.fail('waited')
-        self.assertEqual(mb.answer(conf, self.path, sleep=sleep), mb.OLD)
+        self.assertEqual(mb.answer(conf, self.path, sleep=sleep,
+                                   service=self.dir.name), mb.OLD)
 
     def test_write_then_read(self):
         path = os.path.join(self.dir.name, 'run', 'board')

@@ -170,28 +170,38 @@ def dispatch(actions):
 
 
 def open_buttons(lg, board=mini_board):
-    """Where the buttons are: (gpiochip handle, {button: line}, pull flag).
+    """Where the buttons are: (gpiochip handle, {button: line}, pull flag),
+    or None if this Mini has none to read just now.
 
-    The Pi's own pins with its pull-ups, unless mini_board.py found a rev
-    2027.01 board and its input chip opens. Any doubt means the Pi's pins.
+    An older board (and any Mini with no answer): the Pi's own pins with its
+    pull-ups, exactly as before. A rev 2027.01 board: its input chip, and
+    never the Pi's pins, because there GPIO 27 is the chip's INT line, not a
+    button. Reading it as the power button would shut the Mac down the first
+    time the dial turned.
     """
-    if board is not None and board.answer() == board.NEW:
-        try:
+    if board is not None:
+        answer = board.answer()
+        if answer == board.NEW:
             found = board.find_chip(lg)
-        except Exception as e:
-            found = None
-            print(f'Input chip: {e}', flush=True)
-        if found is not None:
+            if found is None:       # systemd tries again in a moment
+                raise RuntimeError(
+                    "rev 2027.01 board, but its input chip won't open")
             return (found[0],
                     {BTN1_PIN: board.LINE_SW1, BTN2_PIN: board.LINE_SW2}, 0)
-        print("Rev 2027.01 board, but its input chip won't open; "
-              "trying the Pi's own pins", flush=True)
+        if answer == board.NO_CHIP:
+            return None
     return (lg.gpiochip_open(0),
             {BTN1_PIN: BTN1_PIN, BTN2_PIN: BTN2_PIN}, lg.SET_PULL_UP)
 
 
 def main():
-    h, lines, pull = open_buttons(lgpio)
+    opened = open_buttons(lgpio)
+    if opened is None:
+        # Nothing to restart for: the answer stands until the next start-up.
+        print("Rev 2027.01 interposer, but the input chip didn't answer at "
+              "start-up: no buttons", flush=True)
+        return
+    h, lines, pull = opened
     button_on = {line: button for button, line in lines.items()}
     logic = ButtonLogic()
 
