@@ -355,6 +355,93 @@ class FromMemory(unittest.TestCase):
         self.assertEqual([r.memory_still_right() for _ in range(3)], [True, True, False])
 
 
+class ColoursChanged(FromMemory):
+    """Mac OS set to another number of colours keeps its screen in memory
+    another way: what the old way reads there is nonsense."""
+
+    def test_nothing_is_sent_until_the_screen_is_found_again(self):
+        real = ms.STRETCH
+        ms.STRETCH = 16
+        self.addCleanup(setattr, ms, 'STRETCH', real)
+        proc, d, at = self.emulator(b'G')
+        with open(f'{proc}/42/maps', 'w') as f:     # the screen begins a piece of memory, as on a Pi
+            f.write(f'{at:08x}-{at + len(self.mac) + 4096:08x} rw-p 00000000 00:00 0\n')
+        now = [b'G', self.mac]
+        row = self.MW * 4
+        d.grab = lambda: (row, window_of(now[1], now[0]))
+        d.rows = lambda y, count: (row, window_of(now[1], now[0])[y * row:(y + count) * row])
+        told_r, told_w = os.pipe()
+        os.set_blocking(told_r, False)
+        d.fileno = lambda: told_r
+
+        def drew():
+            try:
+                return bool(os.read(told_r, 64))
+            except BlockingIOError:
+                return False
+        d.drew = drew
+        to_r, to_w = os.pipe()
+        from_r, from_w = os.pipe()
+        t = threading.Thread(target=ms.reader_main, args=(d, to_r, from_w), daemon=True, kwargs={
+            'find': lambda display, thorough=True: ms.find_mac_memory(display, proc=proc, thorough=False)})
+        t.start()
+        os.write(to_w, b'rate 30\n')
+        time.sleep(0.4)
+        millions = self.mac_screen(b'H', seed=5)
+        with open(f'{proc}/42/mem', 'r+b') as f:
+            f.seek(at)
+            f.write(millions)
+        now[:] = [b'H', millions]
+        os.write(told_w, b'x')
+        time.sleep(0.5)
+        # And back to fewer: only the first rows of what was the screen are drawn in
+        thousands = self.mac_screen(b'G', seed=7)
+        with open(f'{proc}/42/mem', 'r+b') as f:
+            f.seek(at)
+            f.write(thousands)
+        now[:] = [b'G', thousands]
+        os.write(told_w, b'x')
+        time.sleep(0.5)
+        os.close(to_w)
+        t.join(2)
+        os.close(from_w)
+        out = os.read(from_r, 1 << 20)
+        got = []
+        while out:
+            n = struct.unpack_from('<I', out, 1)[0]
+            got.append((out[:1], out[5:5 + n]))
+            out = out[5 + n:]
+        self.assertEqual([kind for kind, _ in got], [b'G', b'H', b'G'])     # and no nonsense between
+        self.assertEqual(got[1][1][8 + 4:], millions)
+        self.assertEqual(got[2][1][8 + 4:], thousands)
+
+    def test_old_rows_left_below_a_smaller_screen_arent_the_screen(self):
+        # At millions, then thousands: the lower half of the old screen is still in memory
+        # and still looks like the window. The window says thousands, the one that takes less
+        proc, d, r, address = self.reading(b'H')
+        millions = self.mac
+        thousands = bytes(b for i in range(0, len(millions), 4)
+                          for b in ((millions[i + 1] >> 3 << 10 | millions[i + 2] >> 3 << 5 | millions[i + 3] >> 3) >> 8,
+                                    (millions[i + 2] >> 3 << 5 | millions[i + 3] >> 3) & 255))
+        row = self.MW * 4
+        d.rows = lambda y, count: (row, window_of(thousands, b'G')[y * row:(y + count) * row])
+        self.assertIsNone(r.kept_another_way())          # nothing has changed in memory yet
+        with open(f'{proc}/42/mem', 'r+b') as f:
+            f.seek(address)
+            f.write(thousands)
+        self.assertEqual(r.kept_another_way(), b'G')
+        r.switch(b'G')
+        self.assertEqual((r.kind, r.memory.row, r.memory.address), (b'G', self.MW * 2, address))
+        self.assertEqual(r.everything(), [(0, self.MH)])
+        self.assertEqual(bytes(r.frame), thousands)
+        self.assertIsNone(r.kept_another_way())
+
+    def test_a_plain_screen_says_nothing(self):
+        proc, d, r, address = self.reading(b'G')
+        d.rows = lambda y, count: (self.MW * 4, bytes(self.MW * 4 * count))
+        self.assertIsNone(r.kind_now())
+
+
 class PaletteColours(FromMemory):
     """256 colours down to black and white: the screen is numbers in a
     palette, learnt by setting memory beside the window."""
@@ -426,6 +513,21 @@ class PaletteColours(FromMemory):
                 self.assertEqual(tuple(m.palette[n * 3:n * 3 + 3]), self.colours[n], (bits, n))
             self.assertEqual(m.known, set(self.nums))
             m.close()
+
+    def test_found_with_a_ramp_of_colours_on_the_screen(self):
+        # Many of its numbers look alike, and the window's colours are a shade out
+        proc, d, at = self.machine(8)
+        base = [(0, 0, 0), (255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0), (0, 255, 255), (255, 0, 255), (128, 128, 128)]
+        self.colours = [tuple(min(250, c + n // 8) for c in base[n % 8]) for n in range(256)]
+        self.mac = self.packed(self.nums, 8)
+        with open(f'{proc}/42/mem', 'r+b') as f:
+            f.seek(at)
+            f.write(self.mac)
+        row = self.MW * 4
+        shade = lambda: bytes(min(255, c + (i // 4) % 3) for i, c in enumerate(self.window(self.nums, self.colours)))
+        d.grab = lambda: (row, shade())
+        m = ms.find_mac_memory(d, proc=proc)
+        self.assertEqual((m.kind, m.address), (b'8', at))
 
     def test_black_and_white_desktop_pattern(self):
         """Every other pixel black: the same byte all along a row, which is
