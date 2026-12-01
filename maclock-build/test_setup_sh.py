@@ -42,9 +42,9 @@ def heredoc(tag, first_line):
 
 class InstalledRomPath(unittest.TestCase):
 
-    def run_fn(self, home):
+    def run_fn(self, home, frozen=0):
         script = (function('installed_rom_path')
-                  + f'HOME={home}\n'
+                  + f'HOME={home}\nFROZEN_SHEEPSHAVER={frozen}\n'
                   + 'installed_rom_path; echo; echo after\n')
         return subprocess.run(['bash', '-euo', 'pipefail', '-c', script],
                               capture_output=True, text=True)
@@ -65,6 +65,14 @@ class InstalledRomPath(unittest.TestCase):
     def test_no_prefs_prints_nothing(self):
         r = self.run_fn(tempfile.mkdtemp())
         self.assertEqual((r.returncode, r.stdout), (0, '\nafter\n'))
+
+    def test_a_mac_kept_on_sheepshaver_reads_its_prefs(self):
+        # --hotspot-setup erases this ROM, wherever the prefs say it is
+        home = tempfile.mkdtemp()
+        Path(home, '.basilisk_ii_prefs').write_text('rom /old/ROM\n')
+        Path(home, '.sheepshaver_prefs').write_text('rom /roms/ppc.rom\n')
+        self.assertEqual(self.run_fn(home, frozen=1).stdout, '/roms/ppc.rom\nafter\n')
+        self.assertEqual(self.run_fn(home).stdout, '/old/ROM\nafter\n')
 
 
 class NeededWrapper(unittest.TestCase):
@@ -717,6 +725,24 @@ class FrozenSheepShaver(unittest.TestCase):
     def test_maclock_on_its_own_keeps_it_too(self):
         # --maclock is not an update, but the web page and mini-link still come along
         self.assertEqual(self.detect('sheepshaver', maclock=1, flags='INSTALL_MACLOCK=1'), '0 1 0 1')
+
+    def hotspot_default(self, home):
+        """What --hotspot-setup with no install flag decides, in `home`."""
+        start = SETUP.index('# A Mac prepared for phone setup gets Basilisk II')
+        block = SETUP[start:SETUP.index('# --- Header ---', start)]
+        script = ('die() { echo "$*" >&2; exit 1; }\n'
+                  f'HOME={home}\nHOTSPOT_SETUP=1\nINSTALL_MACLOCK=0\nINSTALL_BASILISK=0\n'
+                  + block + 'echo "$INSTALL_MACLOCK $INSTALL_BASILISK"\n')
+        return subprocess.run(['bash', '-euo', 'pipefail', '-c', script], capture_output=True, text=True)
+
+    def test_hotspot_setup_alone_does_not_replace_it(self):
+        home = tempfile.mkdtemp()
+        Path(home, '.profile').write_text('# >>> sheepshaver-autostart >>>\n')
+        r = self.hotspot_default(home)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('--maclock to keep SheepShaver', r.stderr)
+        # Any other Mac still gets the default
+        self.assertEqual(self.hotspot_default(tempfile.mkdtemp()).stdout.strip(), '1 1')
 
     def test_a_basilisk_mac_is_not_frozen(self):
         self.assertEqual(self.detect('basilisk', maclock=1), '1 1 1 0')

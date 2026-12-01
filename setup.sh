@@ -556,6 +556,7 @@ setup_suffix() {
 # nothing. Safe under `set -e -o pipefail` when a prefs file is missing.
 installed_rom_path() {
   local prefs=$HOME/.basilisk_ii_prefs rom
+  [[ ${FROZEN_SHEEPSHAVER:-0} -eq 1 ]] && prefs=$HOME/.sheepshaver_prefs
   rom=$(sed -n 's/^rom //p' "$prefs" 2>/dev/null | head -1) || true
   [[ -n $rom && $rom != /* ]] && rom=$HOME/$rom
   printf '%s' "$rom"
@@ -647,8 +648,14 @@ NIGHT_CLOCK='([01][0-9]|2[0-3]):[0-5][0-9]'
   || die "--night-level takes 0 to 100, not '$NIGHT_LEVEL'"
 
 # A Mac prepared for phone setup gets Basilisk II and the Maclock hardware
-# unless the command says otherwise.
+# unless the command says otherwise. One that runs SheepShaver has to say:
+# this default would replace its emulator unasked. (The install record is read
+# further down, so look for it here.)
 if [[ $HOTSPOT_SETUP -eq 1 && $INSTALL_MACLOCK -eq 0 && $INSTALL_BASILISK -eq 0 ]]; then
+  if grep -qsx 'EMULATOR=sheepshaver' /etc/macintosh-mini.conf \
+     || grep -qsF "# >>> sheepshaver-autostart >>>" "$HOME/.profile"; then
+    die "This Mac runs SheepShaver, and --hotspot-setup on its own would replace it with Basilisk II. Add --maclock to keep SheepShaver, or --all-basilisk to switch to Basilisk II."
+  fi
   INSTALL_MACLOCK=1; INSTALL_BASILISK=1
 fi
 
