@@ -495,6 +495,7 @@ class Controller:
                 'error': self.error,
                 'network': self.network,
                 'hostname': self.hostname,
+                'user': self.config.user,
                 'url': f'http://{self.hostname}.local/',
                 'ip': self.ip,
             }
@@ -672,7 +673,7 @@ class Controller:
                 return
             if self.needs_password() and req.mac_password:
                 if not self.system.set_password(self.config.user, req.mac_password):
-                    self.error = "Couldn't set the Mac's password. Try again."
+                    self.error = "Couldn't set the Raspberry Pi's password. Try again."
                     self._write_status()
                     return self.error
                 (self.state_dir / 'needs-password').unlink()

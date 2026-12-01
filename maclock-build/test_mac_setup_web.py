@@ -77,6 +77,15 @@ class Portal(Server):
         self.assertIn('Cafe &lt;3', page)   # escaped
         self.assertIn('name="mac_password"', page)
 
+    def test_portal_says_plainly_what_the_password_is(self):
+        self.start()
+        self.ctl.s['user'] = 'mac'
+        _, page = self.request('GET', '/')
+        self.assertIn('<label for="mp">Password for the Raspberry Pi</label>', page)
+        self.assertIn('<label for="mp2">Retype password</label>', page)
+        self.assertIn('This is the password for the Linux system running under the emulator, '
+                      'signed in as <b>mac</b>. Used for SSH and system-level actions.', page)
+
     def test_portal_hides_password_fields_when_not_needed(self):
         self.start(needs_password=False)
         _, page = self.request('GET', '/')

@@ -523,7 +523,7 @@ class Review(Base):
         c.submit_wifi(req(mac_password='applepie'))
         self.assertTrue((self.state_dir / 'needs-password').exists())
         self.assertEqual(c.state()['phase'], 'hotspot')
-        self.assertEqual(c.state()['error'], "Couldn't set the Mac's password. Try again.")
+        self.assertEqual(c.state()['error'], "Couldn't set the Raspberry Pi's password. Try again.")
         self.assertFalse(any(isinstance(x, tuple) and x[0] == 'join' for x in self.nm.calls))
 
     def test_wired_connection_without_wifi_no_hotspot(self):

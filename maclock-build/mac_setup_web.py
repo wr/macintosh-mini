@@ -7,7 +7,7 @@
 #
 # The Mini's web pages, served by mac_setup.py on port 80.
 #   - On the Mac's own hotspot: the page phones pop up by themselves, asking
-#     for the Wi-Fi network, its password and (first time) a Mac password.
+#     for the Wi-Fi network, its password and (first time) a password for the Raspberry Pi.
 #     Every other address a phone asks for is sent here.
 #   - On the owner's Wi-Fi, while there's no ROM: the ROM page.
 #   - On the owner's Wi-Fi, once the Mac is running: the Settings page
@@ -67,11 +67,11 @@ def parse_connect_form(body, needs_password):
     if needs_password:
         mac_password = get('mac_password')
         if not mac_password:
-            raise FormError('Choose a password for your Mac.')
+            raise FormError('Choose a password for the Raspberry Pi.')
         if len(mac_password) < 4:
-            raise FormError("Make the Mac's password at least 4 characters.")
+            raise FormError("Make the Raspberry Pi's password at least 4 characters.")
         if mac_password != get('mac_password2'):
-            raise FormError("The two Mac passwords don't match.")
+            raise FormError("The two Raspberry Pi passwords don't match.")
     if any(c in s for s in (password, mac_password or '') for c in '\r\n\0'):
         raise FormError("Passwords can't contain line breaks.")
     tz = get('tz')
@@ -142,12 +142,15 @@ def portal_page(state, error=None):
                       for n in state['networks'])
     mac = ''
     if state['needs_password']:
-        mac = ('<label for="mp">A new password for this Mac</label>'
+        # The login's password, not root's: root has none, and the login can sudo
+        user = state.get('user')
+        who = f', signed in as <b>{html.escape(user)}</b>' if user else ''
+        mac = ('<label for="mp">Password for the Raspberry Pi</label>'
                '<input id="mp" name="mac_password" type="password" autocomplete="new-password" required>'
-               '<label for="mp2">Type it again</label>'
+               '<label for="mp2">Retype password</label>'
                '<input id="mp2" name="mac_password2" type="password" autocomplete="new-password" required>'
-               '<p class="small" style="margin:8px 0 0">You\'ll only need it for advanced things, '
-               'like copying a new disk image onto the Mac.</p>')
+               '<p class="small" style="margin:8px 0 0">This is the password for the Linux system '
+               f'running under the emulator{who}. Used for SSH and system-level actions.</p>')
     body = (_error(error or state.get('error'))
             + '<form method="post" action="/connect">'
             '<label for="n">Your Wi-Fi network</label>'
