@@ -83,8 +83,10 @@ open the display. Reading the whole window costs 45 ms on a Zero 2 W; the memory
   (2026.02, 2026.05, 2026.09 and 2026.11 are the released boards; no line means one of them).
   Working it out from the pins was tried twice and could be fooled both times. Only
   `BOARD=2027.01` runs `mini_board.py` and loads `maclock-2027.dts`, which never goes in
-  `config.txt`, and on that board the helpers never use the Pi's pins: read as the old power
-  button, INT would shut the Mac down.
+  `config.txt`; the installer switches that board's two services on there and off everywhere
+  else. On that board the helpers never use the Pi's pins: read as the old power button, INT
+  would shut the Mac down. The line is read in three places (`mini_board.setting()`,
+  `installed_board` in `setup.sh`, the services' `ExecCondition`); keep them the same.
 
 ## KiCad
 Three tools, three jobs:

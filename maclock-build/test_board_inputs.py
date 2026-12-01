@@ -70,7 +70,8 @@ def board(answer, chip=True, raises=False):
             raise OSError('gpiochip went away')
         return (CHIP, 3) if chip else None
     return types.SimpleNamespace(
-        NEW=mb.NEW, NO_CHIP=mb.NO_CHIP, answer=lambda: answer, find_chip=find_chip,
+        NEW=mb.NEW, NO_CHIP=mb.NO_CHIP, PENDING=mb.PENDING,
+        answer=lambda: answer, find_chip=find_chip,
         LINE_SW1=mb.LINE_SW1, LINE_SW2=mb.LINE_SW2,
         LINE_DIAL_A=mb.LINE_DIAL_A, LINE_DIAL_B=mb.LINE_DIAL_B)
 
@@ -163,6 +164,15 @@ class WhereTheDialIs(unittest.TestCase):
             quiet(bc.open_dial, lg, mb.NEW, board(mb.NEW, chip=False)), bc.NoDial)
         again = bc.open_dial(lg, mb.NEW, board(mb.NEW), quiet=True)
         self.assertIsInstance(again, bc.ChipDial)
+
+    def test_no_answer_yet_means_no_dial_for_now(self):
+        # The board's start-up step is still running. The helper must not
+        # wait for it: the level socket and the night schedule need its loop.
+        lg = FakeLg()
+        dial = bc.open_dial(lg, mb.PENDING, board(mb.PENDING))
+        self.assertIsInstance(dial, bc.NoDial)
+        self.assertTrue(dial.retry)
+        self.assertEqual(lg.claims, [])
 
     def test_silent_chip_means_no_dial_and_no_retry(self):
         lg = FakeLg()

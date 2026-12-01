@@ -47,12 +47,14 @@
 #                       idle (rev 2026.09 boards and earlier); rev 2026.11 pops
 #                       (default: prompt, off; an update keeps what's installed)
 #   --web-page | --no-web-page
-#   --board <rev>            which main board the Mac has, as printed on it
-#                            (2026.02, 2026.05, 2026.09, 2026.11 or 2027.01)
 #                       the Mac's web page on your network: its screen, settings
 #                       and disks in a browser. Wi-Fi setup from a phone works
 #                       either way (default: prompt, on; an update keeps what's
 #                       installed, and asks if nothing was ever chosen)
+#   --board <rev>       which main board the Mac has, as printed on it:
+#                       2026.02, 2026.05, 2026.09, 2026.11 or 2027.01
+#                       (default: prompt on a new install; an update keeps
+#                       what's recorded)
 #   --branch <name>     fetch the helper files from a branch other than main
 #   --hotspot-setup     prepare this Mac for someone else, who sets up Wi-Fi from
 #                       a phone instead of a network saved on the card. Installs
@@ -740,7 +742,12 @@ INSTALLED_AUDIO_GATE=$(state_get AUDIO_GATE)
 # Empty on installs before 1.14.0: 1.13.0 gave every Mac the web page without
 # asking, so the update asks rather than keep or drop it unasked.
 INSTALLED_WEB_PAGE=$(state_get WEB_PAGE)
-INSTALLED_BOARD=$(state_get BOARD)
+# The last BOARD line, with any white space taken out: mini_board.py and the
+# two services' start conditions read the file the same way.
+installed_board() {
+  { sed -n 's/^BOARD=//p' "$1" | tail -n 1 | tr -d '[:space:]'; } 2>/dev/null || true
+}
+INSTALLED_BOARD=$(installed_board "$INSTALL_STATE")
 # 1.10.0 put the audio gate on every Mac with the Maclock hardware and recorded
 # nothing, so go by whether it's switched on.
 [[ -z $INSTALLED_AUDIO_GATE ]] && systemctl is-enabled --quiet audio-gate.service 2>/dev/null \
@@ -1208,11 +1215,12 @@ Edit settings and even control your emulated Mac remotely, from your computer on
 
 # Which main board the Mac has. Asked on a new install; an update keeps what
 # this Mac has and can change it under Edit settings. The released boards are
-# offered; rev 2027.01 isn't out yet, so it shows only once it has been chosen
-# with --board. Sets BOARD; $1 = the current choice, if any.
+# offered; rev 2027.01 isn't out yet, so it shows only on a Mac that has been
+# given it with --board, then or before. Sets BOARD; $1 = the current choice,
+# if any.
 pick_board() {
   local cur=${1:-} pick rows=()
-  [[ $cur == 2027.01 ]] && rows+=("rev 2027.01" "")
+  [[ $cur == 2027.01 || ${INSTALLED_BOARD:-} == 2027.01 ]] && rows+=("rev 2027.01" "")
   rows+=("rev 2026.11" "" "rev 2026.09" "" "rev 2026.05" "" "rev 2026.02" "")
   valid_board "$cur" || cur=2026.11
   pick=$(wt_menu "Main board" \
@@ -1913,13 +1921,19 @@ EOF
     # reenable, not enable: the unit moved from multi-user.target to
     # sysinit.target, and plain enable only adds the new symlink.
     sudo systemctl reenable brightness-control.service button-handler.service
-    sudo systemctl enable mini-board.service mini-battery.service
-    # First, on a rev 2027.01 board: the helpers wait for its answer. On any
-    # other board this starts nothing.
-    sudo systemctl restart mini-board.service
+    # The input chip's start-up step and the battery helper are for the rev
+    # 2027.01 board alone. Anywhere else they are left switched off, so they
+    # never start and never show in the log.
+    if [[ $BOARD == 2027.01 ]]; then
+      sudo systemctl enable mini-board.service mini-battery.service
+      # First: the helpers wait for its answer.
+      sudo systemctl restart mini-board.service
+    else
+      sudo systemctl disable --now mini-board.service mini-battery.service 2>/dev/null || true
+    fi
     # restart, not start: on an update the old script is still running
-    sudo systemctl restart brightness-control.service button-handler.service \
-      mini-battery.service
+    sudo systemctl restart brightness-control.service button-handler.service
+    [[ $BOARD != 2027.01 ]] || sudo systemctl restart mini-battery.service
   }
 
   run "[maclock] Installing GPIO helpers + systemd units" install_gpio_helpers

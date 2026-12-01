@@ -820,8 +820,62 @@ class BoardSetting(unittest.TestCase):
         fn = function('pick_board')
         for rev in ('2026.11', '2026.09', '2026.05', '2026.02'):
             self.assertIn(f'"rev {rev}" ""', fn)
-        # Not out yet: offered only once it has been chosen with --board.
-        self.assertIn('[[ $cur == 2027.01 ]] && rows+=("rev 2027.01" "")', fn)
+        # Not out yet: offered only on a Mac that has been given it.
+        self.assertIn('[[ $cur == 2027.01 || ${INSTALLED_BOARD:-} == 2027.01 ]] '
+                      '&& rows+=("rev 2027.01" "")', fn)
+
+    def test_the_installer_reads_the_line_as_the_helpers_do(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import mini_board
+        tmp = Path(tempfile.mkdtemp())
+        conf = tmp / 'conf'
+        for text in ('BOARD=2027.01\n', 'BOARD=2027.01 \n', 'BOARD=2027.01\r\n',
+                     'BOARD=2026.11\nBOARD=2027.01\n', 'BOARD=2027.01\nBOARD=2026.11\n',
+                     'BOARD=2026.09\n', 'VERSION=1.15.0\n', 'XBOARD=2027.01\n', ''):
+            conf.write_text(text)
+            script = function('installed_board') + f'installed_board {conf}\n'
+            r = subprocess.run(['bash', '-euo', 'pipefail', '-c', script],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout or None, mini_board.setting(str(conf)), repr(text))
+        conf.unlink()
+        script = function('installed_board') + f'installed_board {conf}; echo "[$?]"\n'
+        r = subprocess.run(['bash', '-euo', 'pipefail', '-c', script],
+                           capture_output=True, text=True)
+        self.assertEqual(r.stdout, '[0]\n')      # no settings file yet: no board
+
+    def helpers_install(self, board):
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / 'bin').mkdir()
+        (tmp / 'bin' / 'curl').write_text(
+            '#!/bin/bash\nwhile [ $# -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done\n'
+            'echo x > "$out"\n')
+        (tmp / 'bin' / 'sudo').write_text(f'#!/bin/bash\necho "$@" >> {tmp}/sudo.log\n')
+        for f in ('curl', 'sudo'):
+            (tmp / 'bin' / f).chmod(0o755)
+        script = (function('install_gpio_helpers')
+                  + 'write_board_setting() { :; }\nwrite_night_conf() { :; }\n'
+                  f'REPO_RAW=https://example.invalid\nBOARD={board}\n'
+                  'install_gpio_helpers; echo "returned $?"\n')
+        r = subprocess.run(['bash', '-c', script], capture_output=True, text=True,
+                           env={'PATH': f'{tmp}/bin:{os.environ["PATH"]}', 'HOME': str(tmp)})
+        self.assertEqual(r.stdout, 'returned 0\n', r.stderr)
+        return [l for l in (tmp / 'sudo.log').read_text().splitlines()
+                if l.startswith('systemctl')]
+
+    def test_the_2027_01_services_are_switched_on_only_for_that_board(self):
+        for board in ('', '2026.02', '2026.05', '2026.09', '2026.11'):
+            got = self.helpers_install(board)
+            self.assertIn('systemctl disable --now mini-board.service mini-battery.service', got)
+            for line in got:
+                if 'mini-b' in line:
+                    self.assertTrue(line.startswith('systemctl disable'), (board, line))
+        got = self.helpers_install('2027.01')
+        self.assertIn('systemctl enable mini-board.service mini-battery.service', got)
+        self.assertLess(got.index('systemctl restart mini-board.service'),
+                        got.index('systemctl restart brightness-control.service button-handler.service'))
+        self.assertIn('systemctl restart mini-battery.service', got)
+        self.assertNotIn('systemctl disable --now mini-board.service mini-battery.service', got)
 
     def test_the_helpers_agree_on_the_boards(self):
         sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -854,8 +908,6 @@ class BoardSetting(unittest.TestCase):
         fn = function('install_gpio_helpers')
         self.assertLess(fn.index('write_board_setting'),
                         fn.index('systemctl restart mini-board.service'))
-        self.assertLess(fn.index('systemctl restart mini-board.service'),
-                        fn.index('systemctl restart brightness-control.service'))
 
     def write(self, board, state_text):
         script = function('write_board_setting') + f'BOARD={board}\nwrite_board_setting\n'

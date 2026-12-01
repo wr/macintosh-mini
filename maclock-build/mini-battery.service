@@ -1,12 +1,13 @@
 [Unit]
 Description=Macintosh Mini: battery level (rev 2027.01 main board)
-Wants=mini-board.service
+# After, not Wants: on a board without the input chip neither may start.
 After=mini-board.service
 
 [Service]
 Type=simple
-# Only a rev 2027.01 board has a gauge; on every other board this never starts.
-ExecCondition=/bin/grep -qx BOARD=2027.01 /etc/macintosh-mini.conf
+# Only a rev 2027.01 board has a gauge. The installer enables this there and
+# nowhere else; this is the second check (see mini-board.service).
+ExecCondition=/bin/sh -c 'b=$$(sed -n "s/^BOARD=//p" /etc/macintosh-mini.conf | tail -n 1 | tr -d "[:space:]"); [ "$$b" = 2027.01 ]'
 ExecStart=/usr/bin/python3 /usr/local/bin/mini_battery.py
 Restart=on-failure
 RestartSec=10

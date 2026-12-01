@@ -90,6 +90,7 @@ TRANSITION = [
 # and it is sampled every POLL_S from then until it has been still this long.
 DIAL_QUIET_S = 0.05
 DIAL_RETRY_S = 5.0     # how often to look again for an input chip that wouldn't open
+DIAL_PENDING_S = 0.25  # how often to ask whether the board's start-up step has reported
 # The chip tells the Pi of a change by pulling one line low, and lets go when
 # it is read. A change that lands in the middle of a read can be missed, and
 # then nothing more would ever be reported. Reading it this often anyway
@@ -376,8 +377,10 @@ def open_dial(lg, answer, board=mini_board, quiet=False):
     and say it's worth trying again; if it never answered at start-up,
     carry on without one. The backlight must stay up either way.
     """
-    if board is None or answer not in (board.NEW, board.NO_CHIP):
+    if board is None or answer not in (board.NEW, board.NO_CHIP, board.PENDING):
         return PinDial(lg, lg.gpiochip_open(0))
+    if answer == board.PENDING:     # the board's start-up step isn't done
+        return NoDial(retry=True)
     if answer == board.NO_CHIP:
         if not quiet:
             print("Rev 2027.01 interposer, but the input chip didn't answer "
@@ -422,8 +425,11 @@ def main():
     pwm_dir = open_backlight()
     set_backlight(level)
 
-    # Asked once: the answer stands until the next start-up.
-    board = mini_board.answer() if mini_board is not None else None
+    # Not waited for: on a rev 2027.01 board the start-up step may still be
+    # running, and the level socket and the night schedule shouldn't wait
+    # for it. Until it reports there is no dial; the loop asks again.
+    board = mini_board.peek() if mini_board is not None else None
+    asked_since = time.monotonic()
     dial = open_dial(lgpio, board)
     h = dial.h
 
@@ -450,7 +456,7 @@ def main():
     next_control = 0.0
     last_tick = time.monotonic()
     last_duty = duty_for(level)
-    next_dial_try = time.monotonic() + DIAL_RETRY_S
+    next_dial_try = time.monotonic()
 
     try:
         while True:
@@ -480,13 +486,26 @@ def main():
 
             now = time.monotonic()
             if dial.h is None and dial.retry and now >= next_dial_try:
-                next_dial_try = now + DIAL_RETRY_S
-                again = open_dial(lgpio, board, quiet=True)
-                if again.h is not None:
-                    dial, h = again, again.h
-                    encoded = dial.read()
-                    accum = 0
-                    print("The input chip opened: the dial is back", flush=True)
+                was_pending = board == mini_board.PENDING
+                if was_pending:
+                    board = mini_board.peek()
+                    if (board == mini_board.PENDING
+                            and now - asked_since >= mini_board.ANSWER_WAIT_S):
+                        board = mini_board.NO_CHIP      # it never reported
+                if board == mini_board.PENDING:
+                    next_dial_try = now + DIAL_PENDING_S
+                else:
+                    next_dial_try = now + DIAL_RETRY_S
+                    again = open_dial(lgpio, board, quiet=not was_pending)
+                    if again.h is not None:
+                        dial, h = again, again.h
+                        encoded = dial.read()
+                        accum = 0
+                        if not was_pending:
+                            print("The input chip opened: the dial is back",
+                                  flush=True)
+                    elif not again.retry:
+                        dial = again        # no chip this start-up: stop asking
 
             if now >= next_control:
                 next_control = now + CONTROL_POLL_S

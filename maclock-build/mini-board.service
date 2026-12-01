@@ -1,7 +1,8 @@
 [Unit]
 Description=Macintosh Mini: set up the rev 2027.01 main board's input chip
-# Only for a Mac whose settings say it has that board; on every other board
-# this never starts. brightness-control starts before sysinit.target and so
+# Only for a Mac whose settings say it has that board. The installer enables
+# it there and nowhere else, and nothing else pulls it in, so on every other
+# board it never starts. brightness-control starts before sysinit.target and so
 # may this, but nothing waits on it except the two helpers named here:
 # brightness_control.py lights the screen first and then asks for its answer.
 DefaultDependencies=no
@@ -14,7 +15,9 @@ Conflicts=shutdown.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecCondition=/bin/grep -qx BOARD=2027.01 /etc/macintosh-mini.conf
+# The settings' last BOARD line, as mini_board.py reads it. The installer
+# only enables this unit on that board; this is the second check.
+ExecCondition=/bin/sh -c 'b=$$(sed -n "s/^BOARD=//p" /etc/macintosh-mini.conf | tail -n 1 | tr -d "[:space:]"); [ "$$b" = 2027.01 ]'
 ExecStart=/usr/bin/python3 /usr/local/bin/mini_board.py
 # The helpers give up on it after 20 s (ANSWER_WAIT_S in mini_board.py).
 TimeoutStartSec=15

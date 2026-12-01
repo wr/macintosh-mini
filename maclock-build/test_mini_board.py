@@ -9,6 +9,7 @@ No Pi needed: FakePi stands in for lgpio and the kernel.
 """
 
 import os
+import subprocess
 import tempfile
 import types
 import unittest
@@ -145,9 +146,19 @@ class Setting(unittest.TestCase):
     def test_no_file(self):
         self.assertIsNone(mb.setting(self.conf))
 
-    def test_spaces_round_the_value_are_forgiven(self):
-        self.put('BOARD= 2027.01 \n')
+    def test_white_space_is_forgiven(self):
+        for text in ('BOARD= 2027.01 \n', 'BOARD=2027.01\r\n', 'BOARD=2027.01'):
+            self.put(text)
+            self.assertEqual(mb.setting(self.conf), mb.NEW, repr(text))
+
+    def test_the_last_line_counts(self):
+        # A line appended by hand under the one an install left.
+        self.put('BOARD=2026.11\nVERSION=1.15.0\nBOARD=2027.01\n')
         self.assertEqual(mb.setting(self.conf), mb.NEW)
+        self.put('BOARD=2027.01\nBOARD=2026.11\n')
+        self.assertEqual(mb.setting(self.conf), '2026.11')
+        self.put('BOARD=2027.01\nBOARD=nonsense\n')
+        self.assertIsNone(mb.setting(self.conf))
 
 
 class Answer(unittest.TestCase):
@@ -217,6 +228,21 @@ class Answer(unittest.TestCase):
             with open(self.run_file, 'w') as f:
                 f.write(text)
             self.assertEqual(self.no_waiting(), mb.NO_CHIP, text)
+
+    def test_peek_never_waits(self):
+        self.assertEqual(mb.peek(self.conf, self.run_file), mb.OLD)
+        self.conf_says('BOARD=2027.01\n')
+        self.assertEqual(mb.peek(self.conf, self.run_file), mb.PENDING)
+        with open(self.run_file, 'w') as f:
+            f.write('2027.01\n')
+        self.assertEqual(mb.peek(self.conf, self.run_file), mb.NEW)
+        with open(self.run_file, 'w') as f:
+            f.write('2027.01-no-chip\n')
+        self.assertEqual(mb.peek(self.conf, self.run_file), mb.NO_CHIP)
+
+    def test_answer_is_never_pending(self):
+        self.conf_says('BOARD=2027.01\n')
+        self.assertEqual(self.ask(), mb.NO_CHIP)
 
     def test_helpers_outwait_the_service(self):
         with open(os.path.join(os.path.dirname(__file__), 'mini-board.service')) as f:
@@ -314,13 +340,47 @@ class VresetBytes(unittest.TestCase):
 class Services(unittest.TestCase):
     """On every board but 2027.01 the two new services must not start."""
 
-    def test_both_start_only_when_the_settings_say_2027_01(self):
-        here = os.path.dirname(__file__)
-        for name in ('mini-board.service', 'mini-battery.service'):
-            with open(os.path.join(here, name)) as f:
-                unit = f.read()
-            self.assertIn('ExecCondition=/bin/grep -qx BOARD=2027.01 '
-                          '/etc/macintosh-mini.conf\n', unit, name)
+    HERE = os.path.dirname(os.path.abspath(__file__))
+
+    def condition(self, name):
+        with open(os.path.join(self.HERE, name)) as f:
+            lines = [l for l in f if l.startswith('ExecCondition=')]
+        self.assertEqual(len(lines), 1, name)
+        return lines[0]
+
+    def test_both_have_the_same_start_condition(self):
+        self.assertEqual(self.condition('mini-board.service'),
+                         self.condition('mini-battery.service'))
+
+    def test_the_start_condition_reads_the_file_as_setting_does(self):
+        # If these disagreed, a Mac could have helpers that think it has one
+        # board and a start-up step that thinks it has the other.
+        line = self.condition('mini-board.service')
+        self.assertTrue(line.startswith("ExecCondition=/bin/sh -c '"))
+        # systemd turns $$ into $ and takes the quotes off
+        command = line[len("ExecCondition=/bin/sh -c '"):].rstrip()[:-1].replace('$$', '$')
+        with tempfile.TemporaryDirectory() as d:
+            conf = os.path.join(d, 'conf')
+            for text in ('BOARD=2027.01\n', 'BOARD=2027.01 \n', 'BOARD=2027.01\r\n',
+                         'BOARD=2026.11\nBOARD=2027.01\n', 'BOARD=2027.01\nBOARD=2026.11\n',
+                         'BOARD=2026.11\n', 'VERSION=1.15.0\n', 'XBOARD=2027.01\n',
+                         'BOARD=2027.010\n', ''):
+                with open(conf, 'w') as f:
+                    f.write(text)
+                r = subprocess.run(
+                    ['/bin/sh', '-c', command.replace('/etc/macintosh-mini.conf', conf)])
+                self.assertEqual(r.returncode == 0, mb.setting(conf) == mb.NEW, repr(text))
+
+    def test_nothing_pulls_them_in(self):
+        # On an older board they are switched off; a Wants= elsewhere would
+        # start them anyway, and log it on every start-up.
+        for name in sorted(os.listdir(self.HERE)):
+            if name.endswith('.service'):
+                with open(os.path.join(self.HERE, name)) as f:
+                    wants = [l for l in f if l.startswith(('Wants=', 'Requires='))]
+                for line in wants:
+                    self.assertNotIn('mini-board', line, name)
+                    self.assertNotIn('mini-battery', line, name)
 
     def test_start_up_does_not_wait_for_the_board(self):
         with open(os.path.join(os.path.dirname(__file__), 'mini-board.service')) as f:

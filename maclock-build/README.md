@@ -133,7 +133,7 @@ The installer asks which main board the Mac has, by the revision printed on the 
 | `2026.02`, `2026.05`, `2026.09`, `2026.11`, or no line | On the Pi's own pins, as described above. Nothing extra runs. |
 | `2027.01` | On the main board's input chip, read over I²C. See below. |
 
-A Mac that was set up before the installer asked has no line, which means the Pi's own pins. To change the board later, run the installer and pick Edit settings, then Main board, or edit the line and restart. Setting up by hand, add the line yourself.
+A Mac that was set up before the installer asked has no line, which means the Pi's own pins. To change the board later, run the installer and pick Edit settings, then Main board. By hand, change the line and restart; going to or from rev 2027.01 also means switching its two services on or off (step 3), which the installer does for you. Setting up by hand, add the line yourself. Keep it to one line: if there are several, the last one counts.
 
 Get this right. Rev 2027.01 uses the same three pins for different things: with `BOARD` naming an older board on a rev 2027.01 Mac, turning the dial can shut the Mac down, because the old power-button pin is the input chip's interrupt line there. With `BOARD=2027.01` on an older board there is no dial and no buttons, and the log says the input chip isn't answering.
 
@@ -155,7 +155,9 @@ sudo install -m755 mini_board.py mini_battery.py /usr/local/bin/
 sudo apt-get install -y device-tree-compiler
 dtc -q -I dts -O dtb -o maclock-2027.dtbo maclock-2027.dts
 sudo install -m644 maclock-2027.dtbo /boot/firmware/overlays/
-echo BOARD=2027.01 | sudo tee -a /etc/macintosh-mini.conf
+grep -v '^BOARD=' /etc/macintosh-mini.conf | sudo tee /etc/macintosh-mini.conf.new >/dev/null    # drop any line an install left
+echo BOARD=2027.01 | sudo tee -a /etc/macintosh-mini.conf.new
+sudo mv /etc/macintosh-mini.conf.new /etc/macintosh-mini.conf
 ```
 
 Don't add the overlay to `config.txt`: `mini_board.py` loads it. If you wire a rev 2027.01 board to the Pi by hand, fit the three resistors its interposer has (2.2 kΩ from GPIO 10 and from GPIO 11 to 3.3 V, 10 kΩ from GPIO 27 to 3.3 V). The Pi's own pull-ups are left on as well, but they are much weaker and haven't been tried on this bus.
@@ -179,7 +181,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now brightness-control button-handler
 ```
 
-For a rev 2027.01 main board, add [`mini-board.service`](./mini-board.service) and [`mini-battery.service`](./mini-battery.service) the same way. On any other board they do nothing, because each starts only when the settings say `BOARD=2027.01`:
+For a rev 2027.01 main board, add [`mini-board.service`](./mini-board.service) and [`mini-battery.service`](./mini-battery.service) the same way and switch them on. Leave them off on any other board (the installer does); switched on there by mistake, each still refuses to start unless the settings say `BOARD=2027.01`:
 
 ```bash
 for f in mini-board.service mini-battery.service; do

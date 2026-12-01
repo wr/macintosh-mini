@@ -54,6 +54,7 @@ BOARDS = PIN_BOARDS + (NEW,)
 
 OLD = 'pins'                  # answer: the dial and buttons are on the Pi's pins
 NO_CHIP = '2027.01-no-chip'   # answer: a 2027.01 board whose chip is silent
+PENDING = 'pending'           # no answer yet: the start-up step is still at it
 
 SDA_PIN = 10
 SCL_PIN = 11
@@ -104,40 +105,56 @@ def log(msg):
 
 def setting(path=CONF):
     """BOARD from the installer's settings file: one of BOARDS, or None if
-    there is no line or it names no board we know."""
+    there is no line or it names no board we know.
+
+    The last BOARD line counts, with any white space taken out. The
+    installer (installed_board in setup.sh) and the two services' start
+    conditions read the file the same way: if they disagreed, a Mac could
+    have helpers on one board's pins and a start-up step for the other's.
+    """
+    value = None
     try:
         with open(path) as f:
             for line in f:
                 if line.startswith('BOARD='):
-                    value = line[len('BOARD='):].strip()
-                    return value if value in BOARDS else None
+                    value = ''.join(line[len('BOARD='):].split())
     except OSError:
-        pass
-    return None
+        return None
+    return value if value in BOARDS else None
+
+
+def peek(conf=CONF, path=BOARD_FILE):
+    """Where the dial and buttons are, without waiting.
+
+    OLD      the Pi's own pins. Every board but 2027.01, and any Mini whose
+             settings name no board. Decided from the settings file alone.
+    NEW      the 2027.01 board's input chip.
+    NO_CHIP  a 2027.01 board, but no chip to read.
+    PENDING  a 2027.01 board whose start-up step hasn't reported yet.
+    On a 2027.01 board the answer is never OLD.
+    """
+    if setting(conf) != NEW:
+        return OLD
+    try:
+        with open(path) as f:
+            return NEW if f.read().strip() == NEW else NO_CHIP
+    except OSError:
+        return PENDING
 
 
 def answer(conf=CONF, path=BOARD_FILE, wait_s=None, sleep=time.sleep,
            clock=time.monotonic):
-    """For the helpers: where the dial and buttons are.
-
-    OLD      the Pi's own pins. Every board but 2027.01, and any Mini whose
-             settings name no board. Decided from the settings file alone:
-             no waiting, and nothing else has run.
-    NEW      the 2027.01 board's input chip.
-    NO_CHIP  a 2027.01 board, but no chip to read. Also the answer when the
-             start-up step never reports: on this board it must never be OLD.
-    """
-    if setting(conf) != NEW:
-        return OLD
+    """peek(), waiting for the 2027.01 start-up step if it hasn't reported.
+    If it never does, the answer is NO_CHIP: on that board it must never be
+    OLD."""
     deadline = clock() + (ANSWER_WAIT_S if wait_s is None else wait_s)
     while True:
-        try:
-            with open(path) as f:
-                return NEW if f.read().strip() == NEW else NO_CHIP
-        except OSError:
-            if clock() >= deadline:
-                return NO_CHIP
-            sleep(ANSWER_POLL_S)
+        got = peek(conf, path)
+        if got != PENDING:
+            return got
+        if clock() >= deadline:
+            return NO_CHIP
+        sleep(ANSWER_POLL_S)
 
 
 def write_board(value, path=BOARD_FILE):
