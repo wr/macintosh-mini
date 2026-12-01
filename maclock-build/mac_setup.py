@@ -920,8 +920,15 @@ def web_password(read=None, path=None):
     """Sets the web pages' password to the first line of input. The running
     service looks at the file for every request, so it asks from then on."""
     import web_auth
-    password = (read or sys.stdin.readline)().rstrip('\r\n')
-    if not password or len(password.encode('utf-8', 'replace')) > web_auth.MAX_BYTES:
+    # As bytes, and UTF-8 or nothing: a browser sends the password as UTF-8
+    # whatever this terminal's locale says, and the two have to match
+    line = (read or sys.stdin.buffer.readline)().rstrip(b'\r\n')
+    try:
+        password = line.decode('utf-8')
+    except UnicodeDecodeError:
+        print("mac-setup: that password has a character this terminal didn't send as UTF-8", file=sys.stderr)
+        return 2
+    if not password or len(line) > web_auth.MAX_BYTES:
         print(f'mac-setup: a web page password is 1 to {web_auth.MAX_BYTES} characters', file=sys.stderr)
         return 2
     path = Path(path or WEB_PASSWORD)

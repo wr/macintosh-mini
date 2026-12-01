@@ -466,11 +466,13 @@ class WebPassword(Server):
         self.assertIn('action="/signin"', text)
         self.assertIn('Forgot password?', text)
         self.assertNotIn('id="sform"', text)
-        for path in ('/about.json', '/disks.json', '/disks/copy?file=x', '/screen'):
+        for path in ('/about.json', '/disks.json', '/screen'):
             r, text = self.request('GET', path, host=self.H)
             self.assertEqual((r.status, text), (401, 'Sign in first.'), path)
-        r, _ = self.request('GET', '/anything', host=self.H)
-        self.assertEqual((r.status, r.getheader('Location')), (302, '/'))
+        # An address the browser goes to itself, a disk's copy included: on to Sign In
+        for path in ('/anything', '/disks/copy?file=x&key=y'):
+            r, _ = self.request('GET', path, host=self.H)
+            self.assertEqual((r.status, r.getheader('Location')), (302, '/'), path)
         for path in ('/settings', '/play', '/password', '/disks/delete', '/rom', '/rom-url'):
             r, text = self.post_form(path, {'pw': 'mine now', 'off': '1', 'chime': 'StartupMacLC'}, host=self.H)
             self.assertEqual((r.status, text), (401, 'Sign in first.'), path)
@@ -540,6 +542,22 @@ class WebPassword(Server):
         self.assertEqual((r.status, text), (401, 'Sign in first.'))
         r, text = self.request('POST', '/rom', b'x' * (2 * 1024 * 1024), host=self.H)
         self.assertEqual((r.status, text), (401, 'Sign in first.'))
+
+    def test_a_password_set_during_a_sign_in_doesnt_let_the_old_one_in(self):
+        # The cookie is for the password that was checked, not the one set a moment later
+        self.start_password()
+        real = self.auth.sign_in
+
+        def then_changed(password):
+            out = real(password)
+            self.auth.set('performa')
+            return out
+        self.auth.sign_in = then_changed
+        r, _ = self.post_form('/signin', {'password': 'quadra 700'}, host=self.H)
+        self.assertEqual(r.status, 303)
+        cookie = r.getheader('Set-Cookie').split(';')[0]
+        r, _ = self.request('GET', '/about.json', host=self.H, headers={'Cookie': cookie})
+        self.assertEqual(r.status, 401)
 
     def test_too_many_wrong_passwords(self):
         self.start_password()

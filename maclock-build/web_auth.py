@@ -95,13 +95,16 @@ class WebAuth:
 
     def set(self, password):
         """Sets the password, or with None or '' turns it off. Either way
-        every browser is signed out. False if it couldn't be saved."""
+        every browser is signed out. False if it couldn't be saved; otherwise
+        true: the new key (for cookie_for) when one was set."""
+        key = None
         if password:
             data = password.encode()
             if len(data) > MAX_BYTES:
                 return False
             salt = secrets.token_bytes(16)
-            text = json.dumps({'salt': salt.hex(), 'rounds': self.rounds, 'key': secrets.token_hex(32),
+            key = secrets.token_hex(32)
+            text = json.dumps({'salt': salt.hex(), 'rounds': self.rounds, 'key': key,
                                'hash': hashlib.pbkdf2_hmac('sha256', data, salt, self.rounds).hex()})
         with self.lock:
             new = f'{self.path}.{os.getpid()}.new'
@@ -133,7 +136,7 @@ class WebAuth:
             self._load()
             self.wrong = 0
             self.wait_until = 0.0
-            return True
+            return key or True
 
     def _sync_folder(self):
         """The file's coming or going, on the card too. If that can't be done
@@ -152,13 +155,19 @@ class WebAuth:
     def try_password(self, password):
         """A password typed at the sign-in page: OK, WRONG, or after 5 wrong
         ones in a row nothing is tried for a minute: WAIT."""
+        return self.sign_in(password)[0]
+
+    def sign_in(self, password):
+        """try_password, and with OK the key of the password that was checked
+        (None when there is none): the cookie comes from that, never from a
+        password set a moment later."""
         with self.trying:
             with self.lock:
                 kept = self._load()
                 if kept is None:
-                    return OK
+                    return OK, None
                 if self.wrong >= TRIES and self.clock() < self.wait_until:
-                    return WAIT
+                    return WAIT, None
             # The slow part, without the lock every other request needs
             data = password.encode()
             right = len(data) <= MAX_BYTES and hmac.compare_digest(
@@ -166,16 +175,16 @@ class WebAuth:
             with self.lock:
                 now = self._load()
                 if now is None:
-                    return OK
+                    return OK, None
                 if now['key'] != kept['key']:
-                    return WRONG    # the password was set again meanwhile: this one was for the old
+                    return WRONG, None  # the password was set again meanwhile: this one was for the old
                 if right:
                     self.wrong = 0
                 else:
                     self.wrong += 1
                     if self.wrong >= TRIES:
                         self.wait_until = self.clock() + WAIT_S
-                return OK if right else WRONG
+                return (OK, kept['key'].hex()) if right else (WRONG, None)
 
     def ok(self, cookies):
         """No password is set, or the browser that sent this Cookie header has
@@ -190,9 +199,13 @@ class WebAuth:
         return False
 
     def cookie(self, signed_in):
-        """The Set-Cookie that signs a browser in or out."""
-        key = self.key() if signed_in else None
-        if key:
+        """The Set-Cookie that signs a browser in under the password as it is
+        now, or out."""
+        return self.cookie_for(self.key() if signed_in else None)
+
+    def cookie_for(self, key):
+        """The Set-Cookie for a key from sign_in or set; out, with none."""
+        if key and key is not True:
             # A year. Lax: other sites' pages can't make this browser post here
             return f'{COOKIE}={key}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax'
         return f'{COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax'

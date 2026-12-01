@@ -223,6 +223,20 @@ class Password(unittest.TestCase):
             web_auth.hashlib.pbkdf2_hmac = real
         self.assertEqual(self.a.try_password('performa'), web_auth.OK)
 
+    def test_the_cookie_is_for_the_password_that_was_checked_or_set(self):
+        key = self.a.set('quadra 700')
+        self.assertEqual(self.a.cookie_for(key), self.a.cookie(True))
+        result, checked = self.a.sign_in('quadra 700')
+        self.assertEqual((result, checked), (web_auth.OK, key))
+        self.assertEqual(self.a.sign_in('no'), (web_auth.WRONG, None))
+        # Set again straight after: the key in hand is the old one, and no use
+        self.a.set('performa')
+        self.assertFalse(self.a.ok(self.a.cookie_for(checked).split(';')[0]))
+        self.assertTrue(self.a.set(None) is True)
+        self.assertIn('Max-Age=0', self.a.cookie_for(True))
+        self.assertIn('Max-Age=0', self.a.cookie_for(None))
+        self.assertEqual(self.a.sign_in('anything'), (web_auth.OK, None))
+
     def test_cant_be_saved(self):
         a = web_auth.WebAuth(self.path.parent / 'missing' / 'web-password', rounds=50)
         self.assertFalse(a.set('quadra 700'))

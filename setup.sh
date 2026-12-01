@@ -2613,8 +2613,23 @@ HANDOFF
   exit 0
 fi
 
+# The password the owner typed wasn't saved: said in a box that waits for
+# them, since the restart is seconds away and takes the log with it. The page
+# keeps the password it had, if it had one.
+web_password_failed_note() {
+  local msg
+  if [[ -e $WEB_PASSWORD_FILE ]]; then
+    msg="The web page's password couldn't be changed. The page still asks for the password it had."
+    msg+=$'\n\n'"To change it, open Settings on the page and click Change… beside Web page password."
+  else
+    msg="The web page's password couldn't be saved, so the page has none."
+    msg+=$'\n\n'"To set one, open Settings on the page and click Set… beside Web page password."
+  fi
+  printf '\n\033[1;33m!\033[0m %s\n' "${msg%%$'\n'*}"
+  whiptail --backtitle "macintosh-mini" --title "Web page password" --msgbox "$msg" 12 70 </dev/tty || true
+}
 if [[ ${WEB_PASSWORD_FAILED:-0} -eq 1 ]]; then
-  printf '\n\033[1;33m!\033[0m The web page password could not be saved, so the page has none. Set one in Settings on the page.\n'
+  web_password_failed_note
 fi
 printf '\n\033[1;32m✓ Setup complete.\033[0m  Rebooting in 5 seconds (Ctrl-C to cancel)…\n'
 printf '  log: %s\n\n' "$LOG_FILE"

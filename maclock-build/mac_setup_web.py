@@ -567,9 +567,9 @@ class Handler(BaseHTTPRequestHandler):
         auth = self._auth()
         if auth is None or not auth.on():
             return self._send(303, '', {'Location': '/'})
-        result = auth.try_password(password)
+        result, key = auth.sign_in(password)
         if result == web_auth.OK:
-            return self._send(303, '', {'Location': '/', 'Set-Cookie': auth.cookie(True)})
+            return self._send(303, '', {'Location': '/', 'Set-Cookie': auth.cookie_for(key)})
         if result == web_auth.WAIT:
             return self._send(200, signin_page('Too many wrong passwords. Wait a minute, then try again.'))
         return self._send(200, signin_page("That isn't the password."))
@@ -597,10 +597,12 @@ class Handler(BaseHTTPRequestHandler):
             error = 'Type a password.'
         elif len(pw.encode()) > web_auth.MAX_BYTES:
             error = f'That password is too long. Use up to {web_auth.MAX_BYTES} characters.'
-        elif auth.set(pw):
-            cookie = auth.cookie(True)
         else:
-            error = "The Mini couldn't save the password. Try again."
+            key = auth.set(pw)
+            if key:
+                cookie = auth.cookie_for(key)   # for the password this browser set, whatever follows
+            else:
+                error = "The Mini couldn't save the password. Try again."
         out = {'password': auth.on()}
         if error:
             out['error'] = error
@@ -718,9 +720,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self._signed_in():
             if path == '/':
                 return self._send(200, signin_page())
-            if path in ('/screen', '/about.json', '/disks.json', '/disks/copy'):
+            if path in ('/screen', '/about.json', '/disks.json'):
                 return self._sign_in_first()    # the page's scripts then load it again, to sign in
-            return self._redirect('/')
+            return self._redirect('/')          # an address the browser went to, a disk's copy included
         if s['phase'] == 'rom' and path == '/':
             return self._send(200, rom_page(s))
         if s['phase'] == 'starting' and path == '/':

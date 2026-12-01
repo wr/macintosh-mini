@@ -787,6 +787,8 @@ class WebPasswordCommand(unittest.TestCase):
         self.path = Path(tempfile.mkdtemp()) / 'state' / 'web-password'
 
     def run_it(self, line):
+        if isinstance(line, str):
+            line = line.encode()
         with contextlib.redirect_stderr(io.StringIO()) as err:
             return ms.web_password(read=lambda: line, path=self.path), err.getvalue()
 
@@ -803,6 +805,16 @@ class WebPasswordCommand(unittest.TestCase):
             self.assertEqual(status, 2, line)
             self.assertIn('1 to 64 characters', err)
         self.assertFalse(self.path.exists())
+
+    def test_its_utf8_as_a_browser_sends_it_whatever_the_terminal(self):
+        import web_auth
+        self.assertEqual(self.run_it('café 700\n'), (0, ''))
+        self.assertEqual(web_auth.WebAuth(self.path).try_password('café 700'), web_auth.OK)
+        status, err = self.run_it(b'caf\xe9 700\n')       # a Latin-1 terminal
+        self.assertEqual(status, 2)
+        self.assertIn('UTF-8', err)
+        self.assertEqual(web_auth.WebAuth(self.path).try_password('café 700'), web_auth.OK)   # as it was
+        self.assertEqual(self.run_it('é' * 33 + '\n')[0], 2)   # 66 bytes
 
     def test_says_when_it_cant_be_saved(self):
         self.path.parent.mkdir()

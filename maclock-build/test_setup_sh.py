@@ -484,6 +484,30 @@ class WebPage(unittest.TestCase):
                          ['menu: Web page: Enable remote configuration web page?', 'web=1 password='])
         self.assertIn('rm -f /var/lib/mac-setup/web-password', SETUP)     # and the preparer's own is erased
 
+    def failed_note(self, already):
+        tmp = Path(tempfile.mkdtemp())
+        if already:
+            (tmp / 'web-password').write_text('{}')
+        script = ('whiptail() { echo "box: $*"; }\n' + function('web_password_failed_note')
+                  + f'WEB_PASSWORD_FILE={tmp}/web-password\nweb_password_failed_note </dev/null\n')
+        r = subprocess.run(['bash', '-euo', 'pipefail', '-c', script], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def test_a_password_that_couldnt_be_saved_is_said_in_a_box_that_waits(self):
+        # (no terminal here for the box itself: what it would say is printed too)
+        out = self.failed_note(False)
+        self.assertIn("couldn't be saved, so the page has none.", out)
+        # Changing one: the page still has the old password, and says so
+        out = self.failed_note(True)
+        self.assertIn("couldn't be changed. The page still asks for the password it had.", out)
+        self.assertNotIn('has none', out)
+        fn = function('web_password_failed_note')
+        self.assertIn('--msgbox "$msg" 12 70 </dev/tty || true', fn)
+        self.assertIn('click Set… beside Web page password', fn)
+        self.assertIn('click Change… beside Web page password', fn)
+        self.assertLess(SETUP.index('web_password_failed_note\nfi'), SETUP.index('Rebooting in 5 seconds'))
+
     def test_the_install_hands_it_to_mac_setup_on_its_input(self):
         # Never as an argument, never in a flag: other programs can see those
         self.assertIn('printf \'%s\\n\' "$WEB_PASSWORD" | sudo /usr/local/bin/mac-setup web-password', SETUP)
