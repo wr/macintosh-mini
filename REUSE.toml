@@ -13,13 +13,13 @@ SPDX-License-Identifier = "CC-BY-SA-4.0"
 
 # Software.
 [[annotations]]
-path = ["setup.sh", "maclock-build/**", ".github/workflows/**", ".github/scripts/**", "disk-image/**/*.py", "disk-image/*.toml", "disk-image/requirements.txt", "docs/setup-guide/*.py", "docs/setup-guide/*.sh"]
+path = ["setup.sh", "maclock-build/**", ".github/workflows/**", ".github/scripts/**", "docs/setup-guide/*.py", "docs/setup-guide/*.sh"]
 SPDX-FileCopyrightText = "2026 Wells Riley"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
-# Hardware: the boards, the bezel and the USB jig.
+# Hardware: the boards, the bezel, the USB jig and the Pi spacer.
 [[annotations]]
-path = ["maclock-pcb/**", "maclock-interposer/**", "maclock-screen-bezel/**", "maclock-usb-jig/**"]
+path = ["maclock-pcb/**", "maclock-interposer/**", "maclock-screen-bezel/**", "maclock-usb-jig/**", "maclock-pi-spacer/**"]
 SPDX-FileCopyrightText = "2026 Wells Riley"
 SPDX-License-Identifier = "CERN-OHL-S-2.0"
 
@@ -28,12 +28,6 @@ SPDX-License-Identifier = "CERN-OHL-S-2.0"
 path = "emulators/chimes/*.wav"
 SPDX-FileCopyrightText = "Apple Computer, Inc."
 SPDX-License-Identifier = "LicenseRef-Third-Party"
-
-# Big Maclock's licence, shipped on the disk image beside the app.
-[[annotations]]
-path = "disk-image/files/Big Maclock License.txt"
-SPDX-FileCopyrightText = "2026 Retro-Theory"
-SPDX-License-Identifier = "MIT"
 
 # LCSC's symbol, footprint and 3D model for the side switches, converted from
 # its EasyEDA library.
