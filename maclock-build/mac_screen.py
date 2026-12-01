@@ -47,8 +47,12 @@
 #   b 1 | b 0          button down, up
 #   k USAGE 1 | 0      key down, up: USB key code, modifiers 0xe0-0xe7
 #   c N                type the character with ASCII code N (phones)
-#   p TEXT             text for the Mac's clipboard: not on the Pi yet, so the
-#                      Command-V that follows pastes what the Mac had
+#   p TEXT             text to paste; the page presses Command-V next. The
+#                      ESP32 puts it on the Mac's clipboard. The Pi's
+#                      emulators are built without a clipboard to share
+#                      (SDL video: clip_dummy.cpp), so here that Command-V
+#                      types the text instead, a key at a time: plain
+#                      characters only, and no faster than Mac OS takes keys
 #   r                  let go of every key and the button
 #   restart            restart the Mac, as the Mini's left button does
 #
@@ -102,6 +106,14 @@ for _c, _s, _u in zip('1234567890', '!@#$%^&*()', list(range(30, 39)) + [39]):
 for _c, _s, _u in zip("-=[]\\;'`,./", '_+{}|:"~<>?', (45, 46, 47, 48, 49, 51, 52, 53, 54, 55, 56)):
     ASCII_KEY[_c], ASCII_KEY[_s] = (_u, False), (_u, True)
 ASCII_KEY.update({' ': (44, False), '\n': (40, False), '\r': (40, False), '\t': (43, False)})
+# What pasted text is typed as, where a keyboard has no key for it
+PLAIN = {'\u2018': "'", '\u2019': "'", '\u201c': '"', '\u201d': '"', '\u2013': '-', '\u2014': '-',
+         '\u2026': '...', '\u00a0': ' ', '\u2022': '*'}
+PASTE_KEY = 25          # V
+PASTE_WAIT_S = 3        # how long text waits for the Command-V that pastes it
+MOST_PASTE = 4000       # characters typed for one paste
+KEY_GAP_S = 0.025       # between one key event and the next: at 12 ms a Pi's Mac OS dropped a key in 70
+SHIFT_GAP_S = 0.06      # before and after Shift goes down or up: sooner, a letter beside it took the wrong Shift
 
 
 # --- the reader: runs as the Mac's owner -----------------------------------------
@@ -384,6 +396,10 @@ class Screen:
         self.frame = None               # the screen as last read, a bytearray
         self.held = set()               # USB key codes the user's page has down
         self.button_down = False
+        self.tell_lock = threading.Lock()
+        self.paste = None               # (text, until when) waiting for its Command-V
+        self.typing = 0                 # counts up to stop the paste being typed
+        self.sleep = time.sleep
 
     # --- to the reader -------------------------------------------------------
     def _tell(self, line):
@@ -391,8 +407,9 @@ class Screen:
         if reader is None:
             return
         try:
-            reader.stdin.write(line.encode() + b'\n')
-            reader.stdin.flush()
+            with self.tell_lock:
+                reader.stdin.write(line.encode() + b'\n')
+                reader.stdin.flush()
         except (OSError, ValueError):
             pass
 
@@ -564,6 +581,8 @@ class Screen:
     def let_go(self):
         """Every key and the button up: a page that goes away mustn't leave
         the Mac with Command held."""
+        self.typing += 1    # and a paste stops where it is
+        self.paste = None
         for usage in sorted(self.held):
             self._key(usage, False)
         if self.button_down:
@@ -576,6 +595,42 @@ class Screen:
             return      # no such key, or a key that's already where it's asked to be
         (self.held.add if down else self.held.discard)(usage)
         self._tell(f'k {code + 8} {1 if down else 0}')
+
+    def _type(self, text):
+        """Types pasted text, in a thread of its own. The modifiers the page
+        has down (the Command of Command-V) come up for it and go down again
+        after, so the page and the Mac still agree on them."""
+        text = ''.join(PLAIN.get(c, c) for c in text.replace('\r\n', '\n'))[:MOST_PASTE]
+        keys = [ASCII_KEY[c] for c in text if c in ASCII_KEY]
+        self.typing += 1
+        mine = self.typing
+
+        def press(usage, down):
+            self._tell(f'k {LINUX_KEY[usage] + 8} {1 if down else 0}')
+            self.sleep(SHIFT_GAP_S if usage >= 224 else KEY_GAP_S)
+
+        def run():
+            with self.lock:
+                modifiers = sorted(u for u in self.held if u >= 224)
+            for usage in modifiers:
+                press(usage, False)
+            shifted = False
+            for usage, shift in keys:
+                if self.typing != mine:
+                    break
+                if shift != shifted:
+                    self.sleep(SHIFT_GAP_S)     # Mac OS has taken the last key by now
+                    press(SHIFT, shift)
+                    shifted = shift
+                press(usage, True)
+                press(usage, False)
+            if shifted:
+                press(SHIFT, False)
+            with self.lock:     # those still down on the page go down again
+                for usage in modifiers:
+                    if usage in self.held and self.typing == mine:
+                        press(usage, True)
+        threading.Thread(target=run, daemon=True).start()
 
     def command(self, page, text):
         """One line from a page."""
@@ -602,8 +657,17 @@ class Screen:
                 elif words[0] == 'b':
                     self.button_down = words[1] == '1'
                     self._tell(f'b {1 if self.button_down else 0}')
+                elif words[0] == 'p':
+                    self.paste = (text[2:], self.clock() + PASTE_WAIT_S)
                 elif words[0] == 'k':
-                    self._key(int(words[1]), words[2] == '1')
+                    usage, down = int(words[1]), words[2] == '1'
+                    if usage == PASTE_KEY and down and self.paste:
+                        pasted, until = self.paste
+                        self.paste = None
+                        if self.clock() < until:
+                            self._type(pasted)      # instead of the V: its key-up finds no key down
+                            return
+                    self._key(usage, down)
                 elif words[0] == 'c':
                     usage, shift = ASCII_KEY[chr(int(words[1]))]
                     add_shift = shift and SHIFT not in self.held

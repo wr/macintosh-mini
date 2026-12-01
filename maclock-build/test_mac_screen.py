@@ -353,6 +353,74 @@ class Sharing(unittest.TestCase):
         self.s.command(a, 'c 7')        # nothing to press
         self.assertEqual(self.lines(), ['k 38 1', 'k 38 0', 'k 50 1', 'k 61 1', 'k 61 0', 'k 50 0'])
 
+    def paste(self, a, text, before=('k 227 1',), after=('k 25 1', 'k 25 0')):
+        """As web_screen.js pastes on a Mac: Command is down, the text, then V."""
+        self.s.sleep = lambda secs: None
+        for line in before:
+            self.s.command(a, line)
+        del self.lines()[:]
+        self.s.command(a, 'p ' + text)
+        for line in after:
+            self.s.command(a, line)
+        end = time.time() + 2
+        while (not self.lines() or self.lines()[-1] != 'k 64 1') and time.time() < end:
+            time.sleep(0.01)
+        return self.lines()
+
+    def test_paste_is_typed_with_command_let_up_for_it(self):
+        self.frame()
+        a, _ = self.open()
+        self.s.command(a, 'use')
+        self.assertEqual(self.paste(a, 'Hi a'),
+                         ['k 64 0',                                     # Command up
+                          'k 50 1', 'k 43 1', 'k 43 0', 'k 50 0',       # H
+                          'k 31 1', 'k 31 0',                           # i
+                          'k 65 1', 'k 65 0', 'k 38 1', 'k 38 0',       # space, a
+                          'k 64 1'])                                    # Command down again: the page still has it
+        self.assertNotIn('k 55 1', self.lines())                        # the V itself was never pressed
+
+    def test_paste_types_what_a_keyboard_can(self):
+        self.frame()
+        a, _ = self.open()
+        self.s.command(a, 'use')
+        lines = self.paste(a, '\u201cA\u201d\r\nb\u00e9\u2026')
+        typed = [x for x in lines if x.endswith(' 1') and x not in ('k 64 1', 'k 50 1')]
+        # " A " Return b . . .  (the é has no key)
+        self.assertEqual(typed, ['k 48 1', 'k 38 1', 'k 48 1', 'k 36 1', 'k 56 1', 'k 60 1', 'k 60 1', 'k 60 1'])
+
+    def test_a_v_without_text_is_just_a_v(self):
+        self.frame()
+        a, _ = self.open()
+        self.s.command(a, 'use')
+        self.s.command(a, 'k 227 1')
+        self.s.command(a, 'k 25 1')
+        self.assertEqual(self.lines()[-1], 'k 55 1')
+
+    def test_text_that_waited_too_long_isnt_typed(self):
+        self.frame()
+        a, _ = self.open()
+        now = [0.0]
+        self.s.clock = lambda: now[0]
+        self.s.command(a, 'use')
+        self.s.command(a, 'p secret')
+        now[0] = ms.PASTE_WAIT_S + 1
+        self.s.command(a, 'k 25 1')
+        self.assertEqual(self.lines()[-1], 'k 55 1')
+
+    def test_letting_go_stops_a_paste(self):
+        self.frame()
+        a, _ = self.open()
+        self.s.command(a, 'use')
+        gate = threading.Event()
+        self.s.sleep = lambda secs: gate.wait(2)
+        self.s.command(a, 'p ' + 'x' * 500)
+        self.s.command(a, 'k 25 1')
+        time.sleep(0.05)
+        self.s.command(a, 'r')
+        gate.set()
+        time.sleep(0.2)
+        self.assertLess(len(self.lines()), 40)
+
     def test_restart(self):
         self.frame()
         a, _ = self.open()
