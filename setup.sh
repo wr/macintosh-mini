@@ -1448,6 +1448,9 @@ if [[ $INSTALL_SHEEPSHAVER -eq 1 || $INSTALL_BASILISK -eq 1 ]]; then
     "${MACEMU_RUNTIME_PKGS[@]}"
     labwc xwayland wlr-randr seatd
     alsa-utils
+    # The Mac's screen on its web page (mac_screen.py) loads these by name.
+    # They come with a desktop's other packages, but nothing here asks for them
+    libx11-6 libxtst6 libxdamage1
   )
 fi
 if [[ $INSTALL_MACLOCK -eq 1 ]]; then
@@ -2311,17 +2314,23 @@ fi
 # (maclock-build/mac_screen.py). See maclock-build/mac_setup.py.
 if [[ $INSTALL_SHEEPSHAVER -eq 1 || $INSTALL_BASILISK -eq 1 ]]; then
   install_mac_setup() {
-    local f emulator=basilisk prefs="$HOME/.basilisk_ii_prefs"
+    local f tmp emulator=basilisk prefs="$HOME/.basilisk_ii_prefs"
     if [[ $INSTALL_SHEEPSHAVER -eq 1 ]]; then
       emulator=sheepshaver; prefs="$HOME/.sheepshaver_prefs"
     fi
     sudo install -d /usr/local/lib/mac-setup || return $?
+    tmp=$(mktemp -d) || return $?
     for f in mac_setup.py mac_setup_rom.py mac_setup_web.py mac_setup_screen.py mac_settings.py \
              mac_disks.py mac_screen.py web_style.css web_settings.js web_disks.css web_disks.js \
              web_screen.css web_screen.js; do
-      curl -fL --retry 3 -o "/tmp/$f" "$REPO_RAW/maclock-build/$f" || return $?
-      sudo install -m644 "/tmp/$f" "/usr/local/lib/mac-setup/$f" || return $?
+      curl -fL --retry 3 -o "$tmp/$f" "$REPO_RAW/maclock-build/$f" || { rm -rf "$tmp"; return 1; }
     done
+    # Only once every one has arrived: they load each other, and with some new
+    # and some old the service wouldn't start, leaving no way to set up Wi-Fi
+    for f in "$tmp"/*; do
+      sudo install -m644 "$f" "/usr/local/lib/mac-setup/${f##*/}" || { rm -rf "$tmp"; return 1; }
+    done
+    rm -rf "$tmp"
     curl -fL --retry 3 -o /tmp/mac-setup.service "$REPO_RAW/maclock-build/mac-setup.service" || return $?
     sudo install -m644 /tmp/mac-setup.service /etc/systemd/system/mac-setup.service || return $?
     sudo tee /usr/local/bin/mac-setup >/dev/null <<'WRAPPER'

@@ -685,7 +685,26 @@ class WebPages(unittest.TestCase):
         web = (here / 'mac_setup_web.py').read_text()
         for f in re.findall(r"_asset\('([^']+)'\)", web) + ['mac_settings.py', 'mac_disks.py', 'mac_screen.py']:
             self.assertIn(f, files)
-        self.assertIn('sudo install -m644 "/tmp/$f" "/usr/local/lib/mac-setup/$f"', fn)
+        self.assertIn('sudo install -m644 "$f" "/usr/local/lib/mac-setup/${f##*/}"', fn)
+
+    def test_installs_them_all_or_none(self):
+        # With some new and some old the service wouldn't start
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / 'bin').mkdir()
+        (tmp / 'bin' / 'curl').write_text(
+            '#!/bin/bash\nwhile [ $# -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done\n'
+            'case "$1" in *web_disks.js) exit 22;; esac\necho x > "$out"\n')
+        (tmp / 'bin' / 'sudo').write_text(f'#!/bin/bash\necho "$@" >> {tmp}/sudo.log\n')
+        for f in ('curl', 'sudo'):
+            (tmp / 'bin' / f).chmod(0o755)
+        script = (function('install_mac_setup') + 'INSTALL_SHEEPSHAVER=0\nREPO_RAW=https://example.invalid\n'
+                  'install_mac_setup; echo "returned $?"\n')
+        r = subprocess.run(['bash', '-c', script], capture_output=True, text=True,
+                           env={'PATH': f'{tmp}/bin:{os.environ["PATH"]}', 'HOME': str(tmp),
+                                'TMPDIR': str(tmp)})
+        self.assertEqual(r.stdout, 'returned 1\n', r.stderr)
+        self.assertEqual((tmp / 'sudo.log').read_text(), 'install -d /usr/local/lib/mac-setup\n')
+        self.assertEqual([p.name for p in tmp.iterdir() if p.name.startswith('tmp.')], [])
 
 if __name__ == '__main__':
     unittest.main()
