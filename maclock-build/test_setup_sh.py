@@ -672,5 +672,20 @@ class Changelog(unittest.TestCase):
         self.assertRegex(md, rf'(?m)^## \[{re.escape(version)}\] - \d{{4}}-\d\d-\d\d\n- ')
 
 
+
+class WebPages(unittest.TestCase):
+    """The setup service's pages need their stylesheet and script beside them."""
+
+    def test_installs_every_file_the_pages_load(self):
+        fn = function('install_mac_setup')
+        files = re.search(r'for f in ([^;]+); do', fn).group(1).replace('\\\n', ' ').split()
+        here = Path(__file__).resolve().parent
+        for f in files:
+            self.assertTrue((here / f).is_file(), f)
+        web = (here / 'mac_setup_web.py').read_text()
+        for f in re.findall(r"_asset\('([^']+)'\)", web) + ['mac_settings.py']:
+            self.assertIn(f, files)
+        self.assertIn('sudo install -m644 "/tmp/$f" "/usr/local/lib/mac-setup/$f"', fn)
+
 if __name__ == '__main__':
     unittest.main()

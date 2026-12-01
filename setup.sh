@@ -66,7 +66,7 @@ set -euo pipefail
 
 REPO_BRANCH="main"   # --branch: test an unmerged branch on a real Pi
 REPO_RAW="https://raw.githubusercontent.com/wr/macintosh-mini/$REPO_BRANCH"
-VERSION="1.12.0"
+VERSION="1.13.0"
 
 # SheepShaver paths (DISK_IMAGE is auto-discovered or set via --disk)
 DISK_IMAGE=""
@@ -2303,7 +2303,9 @@ fi
 # mac-setup offers an open "Macintosh Mini XXXX" hotspot when no Wi-Fi is saved
 # or the left button is held for 10 s, with a setup page phones open by
 # themselves; and, while there's no ROM, a ROM page on the owner's network.
-# See maclock-build/mac_setup.py.
+# Once the Mac is running, the same service shows its Settings page on the
+# owner's network (maclock-build/mac_settings.py), saved through mini-link,
+# which is installed just below. See maclock-build/mac_setup.py.
 if [[ $INSTALL_SHEEPSHAVER -eq 1 || $INSTALL_BASILISK -eq 1 ]]; then
   install_mac_setup() {
     local f emulator=basilisk prefs="$HOME/.basilisk_ii_prefs"
@@ -2311,7 +2313,8 @@ if [[ $INSTALL_SHEEPSHAVER -eq 1 || $INSTALL_BASILISK -eq 1 ]]; then
       emulator=sheepshaver; prefs="$HOME/.sheepshaver_prefs"
     fi
     sudo install -d /usr/local/lib/mac-setup || return $?
-    for f in mac_setup.py mac_setup_rom.py mac_setup_web.py mac_setup_screen.py; do
+    for f in mac_setup.py mac_setup_rom.py mac_setup_web.py mac_setup_screen.py mac_settings.py \
+             web_style.css web_settings.js; do
       curl -fL --retry 3 -o "/tmp/$f" "$REPO_RAW/maclock-build/$f" || return $?
       sudo install -m644 "/tmp/$f" "/usr/local/lib/mac-setup/$f" || return $?
     done

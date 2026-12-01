@@ -1,5 +1,5 @@
 [Unit]
-Description=Wi-Fi setup from a phone (hotspot + setup page)
+Description=Wi-Fi setup from a phone (hotspot + setup page), and the Settings web page
 Wants=NetworkManager.service
 After=NetworkManager.service
 

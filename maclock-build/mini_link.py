@@ -619,6 +619,21 @@ def install_chime(n, before, home, cache, fetch=fetch_sound, apply=apply):
         return False
 
 
+def set_chime_now(n, home, cache, fetch=fetch_sound, apply=apply):
+    """Makes chime n the startup chime and waits for it, for the Settings web
+    page (mac_settings.py), which says how it went. 0 is no chime."""
+    if not 0 <= n <= len(CHIMES):
+        return False
+    tag_file = os.path.join(home, ".macintosh_chime")
+    before = read_text(tag_file) or ""
+    try:
+        with open(tag_file, "w") as f:
+            f.write((CHIMES[n - 1][0] if n else NO_CHIME) + "\n")
+    except OSError:
+        return False
+    return install_chime(n, before, home, cache, fetch=fetch, apply=apply)
+
+
 def play_chime(n, cache, fetch=fetch_sound):
     """Plays chime n now, on the speaker. One at a time: a second request
     while one is playing is dropped."""
@@ -693,6 +708,8 @@ def main(argv):
     cache = os.path.join(os.path.expanduser("~"), ".cache", "mini-link")
     if len(argv) == 4 and argv[1] == "--chime":
         return 0 if install_chime(int(argv[2]), argv[3], os.path.expanduser("~"), cache) else 1
+    if len(argv) == 3 and argv[1] == "--set-chime":
+        return 0 if set_chime_now(int(argv[2]), os.path.expanduser("~"), cache) else 1
     if len(argv) == 3 and argv[1] == "--play":
         return 0 if play_chime(int(argv[2]), cache) else 1
     make_raw(0)

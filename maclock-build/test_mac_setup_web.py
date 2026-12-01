@@ -10,6 +10,7 @@ import http.client
 import http.server
 import threading
 import unittest
+from pathlib import Path
 import urllib.parse
 
 import mac_setup_web as web
@@ -60,10 +61,10 @@ class Server(unittest.TestCase):
         conn.close()
         return r, data
 
-    def post_form(self, path, fields, **kw):
+    def post_form(self, path, fields, headers=None, **kw):
         body = urllib.parse.urlencode(fields)
-        return self.request('POST', path, body, headers={
-            'Content-Type': 'application/x-www-form-urlencoded'}, **kw)
+        return self.request('POST', path, body, headers=dict(
+            {'Content-Type': 'application/x-www-form-urlencoded'}, **(headers or {})), **kw)
 
 
 class Portal(Server):
@@ -75,6 +76,18 @@ class Portal(Server):
         self.assertIn('Home', page)
         self.assertIn('Cafe &lt;3', page)   # escaped
         self.assertIn('name="mac_password"', page)
+
+    def test_portal_says_plainly_what_the_password_is(self):
+        self.start()
+        self.ctl.s['user'] = 'mac'
+        _, page = self.request('GET', '/')
+        self.assertIn('<label for="mp">Password for the Raspberry Pi</label>', page)
+        self.assertIn('<label for="mp2">Retype password</label>', page)
+        self.assertIn('This is the password for the Linux system running under the emulator, '
+                      'signed in as <b>mac</b>. Used for SSH and system-level actions.', page)
+        # set apart from the Wi-Fi fields by a rule
+        self.assertRegex(page, r'name="password"[^>]*><div style="[^"]*border-top:1px solid[^"]*">'
+                               r'<label for="mp">')
 
     def test_portal_hides_password_fields_when_not_needed(self):
         self.start(needs_password=False)
@@ -131,7 +144,7 @@ class Polish(Server):
     def test_buttons_have_visible_text(self):
         self.start()
         _, page = self.request('GET', '/')
-        self.assertRegex(page, r'button\{[^}]*color:#000')
+        self.assertRegex(page, r'input,select,button\{[^}]*color:var\(--ink\)')
         self.assertIn('color-scheme" content="light"', page)
 
     def test_other_name_box_hidden_until_other_chosen(self):
@@ -266,6 +279,144 @@ class Phases(Server):
         r, _ = self.post_form('/connect', {'network': 'Home'}, host='192.168.1.23')
         self.assertEqual(r.status, 404)
         self.assertEqual(self.ctl.wifi, [])
+
+
+
+class SettingsPage(Server):
+    """Once the Mac is running: its Settings page, saved in place."""
+
+    def start_settings(self):
+        import test_mac_settings
+        case = test_mac_settings.Base()
+        case.setUp()
+        self.start(phase='off')
+        self.ctl.settings = self.settings = case.s
+        self.sys = case.sys
+        self.form = case.form
+
+    def save(self, fields, host='192.168.1.23', headers=None, json_answer=True):
+        h = {'Content-Type': 'application/x-www-form-urlencoded'}
+        if json_answer:
+            h['Accept'] = 'application/json'
+        h.update(headers or {})
+        r, data = self.request('POST', '/settings', urllib.parse.urlencode(fields), host=host, headers=h)
+        if json_answer and r.status == 200:
+            import json
+            data = json.loads(data)
+        return r, data
+
+    def test_nothing_without_settings(self):
+        self.start(phase='off')
+        r, _ = self.request('GET', '/', host='192.168.1.23')
+        self.assertEqual(r.status, 404)
+        r, _ = self.post_form('/settings', {'hostname': 'x'}, host='192.168.1.23')
+        self.assertEqual(r.status, 404)
+
+    def test_not_during_setup(self):
+        self.start_settings()
+        self.ctl.s['phase'] = 'rom'
+        _, page = self.request('GET', '/', host='192.168.1.23')
+        self.assertIn('Add a ROM', page)
+        r, _ = self.save(self.form())
+        self.assertEqual(r.status, 404)
+
+    def test_page_shows_what_is_set(self):
+        self.start_settings()
+        r, page = self.request('GET', '/', host='192.168.1.23')
+        self.assertEqual(r.status, 200)
+        self.assertIn('<h1>Settings</h1>', page)
+        self.assertIn('value="macintosh-mini-4e2a"', page)
+        self.assertIn('<option value="StartupMacII" selected>Macintosh II (1987)</option>', page)
+        self.assertIn('<option selected>Europe/Berlin</option>', page)
+        self.assertIn('name="dim_on" type="checkbox" value="1" checked', page)
+        self.assertIn('<option value="1320" selected>10:00 PM</option>', page)
+        self.assertIn('<option value="420" selected>7:00 AM</option>', page)
+        self.assertIn('value="20" style="--f:0.20"', page)
+        self.assertIn('Version 1.13.0', page)
+        self.assertIn('fetch("/settings"', page)        # web_settings.js
+        self.assertNotIn('class="toast', page)
+
+    def test_a_zone_the_list_lacks_is_still_the_one_shown(self):
+        self.start_settings()
+        self.settings._zone = 'Etc/UTC'
+        _, page = self.request('GET', '/', host='192.168.1.23')
+        self.assertIn('<option selected>Etc/UTC</option>', page)
+
+    def test_a_time_between_half_hours_gets_its_own_line(self):
+        self.start_settings()
+        Path(self.settings.night_conf).write_text(
+            'NIGHT_DIM=1\nNIGHT_FROM=22:10\nNIGHT_UNTIL=sunrise\nNIGHT_LEVEL=20\n')
+        _, page = self.request('GET', '/', host='192.168.1.23')
+        self.assertIn('<option value="1320">10:00 PM</option><option value="1330" selected>10:10 PM</option>', page)
+        self.assertIn('<option value="sunrise" selected>Sunrise</option>', page)
+
+    def test_save_in_place(self):
+        self.start_settings()
+        r, j = self.save(self.form(dim_level='35', chime='StartupMacQuadra'))
+        self.assertEqual(r.getheader('Content-Type'), 'application/json')
+        self.assertEqual(j, {'hostname': 'macintosh-mini-4e2a', 'chime': 'StartupMacQuadra',
+                             'note': 'Turn the dial to override the schedule.'})
+        self.assertEqual(self.sys.calls, [('apply', 'night', 1, 1320, 420, 35),
+                                          ('mini_link', '--set-chime', 4)])
+
+    def test_save_without_the_script_shows_the_page_again(self):
+        self.start_settings()
+        r, page = self.save(self.form(dim_level='35'), json_answer=False)
+        self.assertEqual(r.status, 200)
+        self.assertIn('<div class="toast ok" role="status"><span>Saved</span></div>', page)
+        self.assertIn('value="35"', page)
+
+    def test_bad_name(self):
+        self.start_settings()
+        _, j = self.save(self.form(hostname='kitchen.mac'))
+        self.assertIs(j['bad_name'], True)
+        self.assertIn("The name didn't change.", j['error'])
+        self.assertEqual(j['hostname'], 'macintosh-mini-4e2a')
+        _, page = self.save(self.form(hostname='<kitchen>'), json_answer=False)
+        self.assertIn('class="bad" aria-invalid="true" value="&lt;kitchen&gt;"', page)
+        self.assertIn('class="toast bad" role="alert"', page)
+
+    def test_rename_by_address_stays_put(self):
+        self.start_settings()
+        _, j = self.save(self.form(hostname='Kitchen Mac'))
+        self.assertEqual(j['hostname'], 'kitchen-mac')
+        self.assertNotIn('go', j)
+        self.assertEqual(self.ctl.hostname, 'kitchen-mac')
+
+    def test_rename_by_name_moves_to_the_new_name(self):
+        self.start_settings()
+        self.addCleanup(setattr, web.time, 'sleep', web.time.sleep)
+        web.time.sleep = lambda s: None
+        _, j = self.save(self.form(hostname='kitchen'), host='Macintosh-Mini-4E2A.local')
+        self.assertEqual(j['go'], 'http://kitchen.local/?saved')
+        _, page = self.request('GET', '/?saved', host='kitchen.local')
+        self.assertIn('<span>Saved</span>', page)
+
+    def test_play(self):
+        self.start_settings()
+        r, text = self.post_form('/play', {'chime': 'StartupMacLC'}, host='192.168.1.23')
+        self.assertEqual((r.status, text), (200, 'ok'))
+        self.assertEqual(self.sys.calls, [('mini_link', '--play', 3)])
+
+    def test_only_the_minis_own_page_can_save(self):
+        self.start_settings()
+        changed = self.form(dim_level='35')
+        # another site's page posting here, and a name pointed at the Mini
+        for host, headers in (('192.168.1.23', {'Origin': 'http://evil.example'}),
+                              ('192.168.1.23', {'Origin': 'null'}),
+                              ('evil.example', {'Origin': 'http://evil.example'}),
+                              ('evil.example', {})):
+            r, _ = self.save(changed, host=host, headers=headers)
+            self.assertEqual(r.status, 403, (host, headers))
+            r, _ = self.post_form('/play', {'chime': 'StartupMacLC'}, host=host, headers=headers)
+            self.assertEqual(r.status, 403, (host, headers))
+        self.assertEqual(self.sys.calls, [])
+        for host, headers in (('192.168.1.23', {'Origin': 'http://192.168.1.23'}),
+                              ('macintosh-mini-4e2a.local', {'Origin': 'http://macintosh-mini-4e2a.local'}),
+                              ('macintosh-mini-4e2a.lan', {'Origin': 'http://macintosh-mini-4e2a.lan'}),
+                              ('macintosh-mini-4e2a', {})):
+            r, _ = self.save(changed, host=host, headers=headers)
+            self.assertEqual(r.status, 200, (host, headers))
 
 
 if __name__ == '__main__':

@@ -5,16 +5,24 @@
 # ####################################
 # mac_setup_web.py
 #
-# The two setup pages, served by mac_setup.py on port 80.
+# The Mini's web pages, served by mac_setup.py on port 80.
 #   - On the Mac's own hotspot: the page phones pop up by themselves, asking
-#     for the Wi-Fi network, its password and (first time) a Mac password.
+#     for the Wi-Fi network, its password and (first time) a password for the Raspberry Pi.
 #     Every other address a phone asks for is sent here.
 #   - On the owner's Wi-Fi, while there's no ROM: the ROM page.
-# Everything is inline: phones on the hotspot have no internet.
+#   - On the owner's Wi-Fi, once the Mac is running: the Settings page
+#     (mac_settings.py), at the Mini's address or <its name>.local.
+# Everything is inline: phones on the hotspot have no internet. The pages look
+# like the Macintosh Mini ESP32's (web_style.css is its stylesheet).
 # ####################################
 
 import html
+import ipaddress
+import json
+import os
 import re
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -59,11 +67,11 @@ def parse_connect_form(body, needs_password):
     if needs_password:
         mac_password = get('mac_password')
         if not mac_password:
-            raise FormError('Choose a password for your Mac.')
+            raise FormError('Choose a password for the Raspberry Pi.')
         if len(mac_password) < 4:
-            raise FormError("Make the Mac's password at least 4 characters.")
+            raise FormError("Make the Raspberry Pi's password at least 4 characters.")
         if mac_password != get('mac_password2'):
-            raise FormError("The two Mac passwords don't match.")
+            raise FormError("The two Raspberry Pi passwords don't match.")
     if any(c in s for s in (password, mac_password or '') for c in '\r\n\0'):
         raise FormError("Passwords can't contain line breaks.")
     tz = get('tz')
@@ -87,34 +95,27 @@ def fetch_url(url, limit=MAX_ROM_BYTES):
 
 
 # --- pages -----------------------------------------------------------------
-STYLE = """
-:root{color-scheme:light}
-*{box-sizing:border-box}
-html{background:#a8a8a8;background-image:radial-gradient(#8c8c8c 1px,transparent 1px);background-size:4px 4px}
-body{margin:0;padding:16px;font:17px/1.4 "Chicago","ChicagoFLF",-apple-system,system-ui,sans-serif;color:#000}
-.win{max-width:460px;margin:0 auto;background:#fff;border:2px solid #000;box-shadow:3px 3px 0 #000}
-.bar{position:relative;height:26px;border-bottom:2px solid #000;
- background:repeating-linear-gradient(#000 0 1px,#fff 1px 3px);background-clip:content-box;padding:4px 4px}
-.bar h1{position:absolute;left:50%;top:1px;transform:translateX(-50%);margin:0;padding:0 10px;
- background:#fff;font-size:16px;line-height:22px;white-space:nowrap}
-.body{padding:18px}
-p{margin:0 0 14px}
-label{display:block;margin:14px 0 6px;font-weight:600}
-input,select{width:100%;font:inherit;padding:10px;border:2px solid #000;border-radius:0;background:#fff;color:#000;min-height:46px}
-button{display:block;width:100%;margin-top:22px;font:inherit;font-weight:600;min-height:50px;background:#fff;color:#000;
- -webkit-appearance:none;appearance:none;border:2px solid #000;border-radius:12px;box-shadow:0 0 0 3px #fff,0 0 0 5px #000}
-button:active{background:#000;color:#fff}
-.err{border:2px solid #000;padding:10px;margin-bottom:14px;background:#fff6c8}
-.small{font-size:14px;color:#333}
-a{color:#000}
-.or{text-align:center;margin:18px 0 0}
-"""
+# Every page's look and the Settings page's script are the Macintosh Mini
+# ESP32's, kept in files of their own beside this one so the two builds'
+# copies can be compared.
+_HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-def page(title, body):
+def _asset(name):
+    with open(os.path.join(_HERE, name), encoding='utf-8') as f:
+        return f.read()
+
+
+STYLE = _asset('web_style.css')
+SETTINGS_JS = _asset('web_settings.js')
+PLAY_ICON = ('<svg width="7" height="8" viewBox="0 0 7 8" aria-hidden="true">'
+             '<path d="M0 0l7 4-7 4z" fill="currentColor"/></svg>')
+
+
+def page(title, body, head=''):
     return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
-            '<meta name="color-scheme" content="light">'
+            f'<meta name="color-scheme" content="light">{head}'
             f'<title>{html.escape(title)}</title><style>{STYLE}</style></head><body>'
             f'<div class="win"><div class="bar"><h1>{html.escape(title)}</h1></div>'
             f'<div class="body">{body}</div></div></body></html>')
@@ -124,16 +125,36 @@ def _error(msg):
     return f'<div class="err">{html.escape(msg)}</div>' if msg else ''
 
 
+def _toast(note=None, problem=None):
+    """A toast at the top of the page: a note goes by itself, a problem stays
+    until it's closed."""
+    if problem:
+        return (f'<div class="toast bad" role="alert"><span>{html.escape(problem)}</span>'
+                '<button class="x" type="button" aria-label="Close">&times;</button></div>')
+    if note:
+        return f'<div class="toast ok" role="status"><span>{html.escape(note)}</span></div>'
+    return ''
+
+
 def portal_page(state, error=None):
-    options = ''.join(f'<option>{html.escape(n)}</option>' for n in state['networks'])
+    # value= too: browsers trim spaces from an option's text
+    options = ''.join(f'<option value="{html.escape(n)}">{html.escape(n)}</option>'
+                      for n in state['networks'])
     mac = ''
     if state['needs_password']:
-        mac = ('<label for="mp">A new password for this Mac</label>'
+        # The login's password, not root's: root has none, and the login can sudo
+        user = state.get('user')
+        who = f', signed in as <b>{html.escape(user)}</b>' if user else ''
+        # Under a rule of its own, like the one between a group's rows: it
+        # isn't part of joining the Wi-Fi
+        mac = ('<div style="margin-top:18px;padding-top:2px;border-top:1px solid var(--hair);'
+               'box-shadow:inset 0 1px 0 #fff">'
+               '<label for="mp">Password for the Raspberry Pi</label>'
                '<input id="mp" name="mac_password" type="password" autocomplete="new-password" required>'
-               '<label for="mp2">Type it again</label>'
+               '<label for="mp2">Retype password</label>'
                '<input id="mp2" name="mac_password2" type="password" autocomplete="new-password" required>'
-               '<p class="small">You\'ll only need it for advanced things, like copying a new disk '
-               'image onto the Mac.</p>')
+               '<p class="small" style="margin:8px 0 0">This is the password for the Linux system '
+               f'running under the emulator{who}. Used for SSH and system-level actions.</p></div>')
     body = (_error(error or state.get('error'))
             + '<form method="post" action="/connect">'
             '<label for="n">Your Wi-Fi network</label>'
@@ -147,7 +168,7 @@ def portal_page(state, error=None):
             '<input id="p" name="password" type="password" autocomplete="off">'
             + mac
             + '<input type="hidden" name="tz" id="tz">'
-            '<button type="submit">Connect</button></form>'
+            '<div class="acts"><button class="dflt" type="submit">Connect</button></div></form>'
             '<script>try{document.getElementById("tz").value='
             'Intl.DateTimeFormat().resolvedOptions().timeZone||""}catch(e){}'
             'var n=document.getElementById("n"),b=document.getElementById("otherbox");'
@@ -163,16 +184,16 @@ def connecting_page(network):
 
 def rom_page(state, error=None):
     body = (_error(error or state.get('error'))
-            + f'<p>{GUIDE}</p>'
+            + f'<p class="small">{GUIDE}</p>'
             '<label for="f">Upload the ROM (or the .zip you downloaded)</label>'
             '<input id="f" type="file">'
-            '<button id="up" type="button">Use this file</button>'
-            '<p class="or">or</p>'
+            '<div class="acts"><button id="up" type="button">Use this file</button></div>'
+            '<p class="or" style="margin:12px 0">or</p>'
             '<form method="post" action="/rom-url">'
             '<label for="u">Paste its download link</label>'
             '<input id="u" name="url" type="url" inputmode="url" autocapitalize="off" '
             'autocorrect="off" spellcheck="false" placeholder="https://…">'
-            '<button type="submit">Download it</button></form>'
+            '<div class="acts"><button type="submit">Download it</button></div></form>'
             '<script>document.getElementById("up").onclick=async function(){'
             'var f=document.getElementById("f").files[0];if(!f)return;'
             'this.disabled=true;this.textContent="Checking…";'
@@ -187,6 +208,71 @@ def rom_done_page():
                 'Reload this page and try another.</p>')
 
 
+def _dim_menu(ident, name, label, value, sun, sun_word, sun_name, start, sun_known):
+    """A menu of dimming times like the control panel's: sunset (or sunrise)
+    first, then every half hour from `start`, and the chosen time if it's
+    between them."""
+    from mac_settings import time_text
+    out = (f'<select id="{ident}" name="{name}"'
+           + (f' aria-label="{label}"' if label else '')
+           + f'><option value="{sun_word}"{" selected" if value == sun else ""}'
+           f'{"" if sun_known else " disabled"}>{sun_name}</option>'
+           '<option disabled>&#8212;&#8212;</option>')
+    for i in range(48):
+        m = (start + i * 30) % (24 * 60)
+        out += f'<option value="{m}"{" selected" if value == m else ""}>{time_text(m)}</option>'
+        if value != sun and value % 30 and value // 30 * 30 == m:
+            out += f'<option value="{value}" selected>{time_text(value)}</option>'
+    return out + '</select>'
+
+
+def settings_page(s, note=None, error=None, bad_name=None):
+    """The Settings window: two group boxes of rows, as in a control panel,
+    the second titled by its checkbox. `s` is mac_settings.Settings.read().
+    How the last save went is a toast; bad_name is a name that wasn't taken,
+    shown again to be put right. Saving happens in place (web_settings.js)."""
+    esc = html.escape
+    chimes = ''.join(f'<option value="{esc(f)}"{" selected" if f == s["chime"] else ""}>{esc(n)}</option>'
+                     for f, n in s['chimes'])
+    zones = list(s['zones'])
+    if s['zone'] and s['zone'] not in zones:
+        zones.insert(0, s['zone'])     # never show (and then save) a zone that isn't the Mini's
+    zone_options = ''.join(f'<option{" selected" if z == s["zone"] else ""}>{esc(z)}</option>'
+                           for z in zones)
+    version = f'<span class="muted">Version {esc(s["version"])}</span>' if s['version'] else ''
+    body = (
+        _toast(note, error)
+        + '<p id="said" class="vh" role="status"></p>'     # what web_settings.js's notes say, read out
+        '<form id="sform" method="post" action="/settings" data-live><div class="grp">'
+        '<div class="r"><label for="h">Name</label><span class="v"><input id="h" name="hostname" type="text"'
+        + (' class="bad" aria-invalid="true"' if bad_name is not None else '')
+        + f' value="{esc(bad_name if bad_name is not None else s["hostname"])}" maxlength="32" '
+        'autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false">'
+        '<span class="sfx">.local</span></span></div>'
+        '<div class="r"><label for="c">Startup chime</label><span class="v"><select id="c" name="chime">'
+        + chimes
+        + f'<option value=""{"" if s["chime"] else " selected"}>None</option></select>'
+        f'<button id="play" class="icon" type="button" aria-label="Play">{PLAY_ICON}</button></span></div>'
+        '<div class="r"><label for="z">Time zone</label><span class="v"><select id="z" name="tz">'
+        + zone_options
+        + '</select></span></div></div>'
+        '<fieldset class="grp"><legend><label class="check"><input id="d" name="dim_on" type="checkbox" '
+        f'value="1"{" checked" if s["dim_on"] else ""}>Dim at night</label></legend>'
+        '<div class="r"><label for="f1">From</label><span class="v">'
+        + _dim_menu('f1', 'dim_from', None, s['dim_from'], s['sunset'], 'sunset', 'Sunset', 12 * 60,
+                    s['sun_known'])
+        + '<span class="muted">to</span>'
+        + _dim_menu('f2', 'dim_until', 'Until', s['dim_until'], s['sunrise'], 'sunrise', 'Sunrise', 0,
+                    s['sun_known'])
+        + '</span></div><div class="r"><label for="l">How dim</label><span class="v">'
+        '<span class="muted">Off</span><input id="l" name="dim_level" type="range" min="0" max="100" '
+        f'value="{s["dim_level"]}" style="--f:{s["dim_level"] / 100:.2f}"></span></div>'
+        f'<p class="gnote" id="gnote">{esc(s["note"])}</p></fieldset>'
+        f'<div class="foot">{version}<button class="dflt" type="submit">Save</button></div>'
+        f'</form><script>{SETTINGS_JS}</script>')
+    return page('Settings', body)
+
+
 # --- server ----------------------------------------------------------------
 class Handler(BaseHTTPRequestHandler):
     server_version = 'macintosh-mini'
@@ -195,10 +281,10 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass   # nothing secret, but nothing worth keeping either
 
-    def _send(self, status, body='', headers=None):
+    def _send(self, status, body='', headers=None, kind='text/html; charset=utf-8'):
         data = body.encode()
         self.send_response(status)
-        self.send_header('Content-Type', 'text/html; charset=utf-8')
+        self.send_header('Content-Type', kind)
         self.send_header('Cache-Control', 'no-store')
         self.send_header('Content-Length', str(len(data)))
         for k, v in (headers or {}).items():
@@ -223,6 +309,65 @@ class Handler(BaseHTTPRequestHandler):
     def _host(self):
         return (self.headers.get('Host') or '').split(':')[0]
 
+    def _settings(self, s):
+        """The Mini's settings, once setup is over and there are some to show."""
+        settings = getattr(self.server.controller, 'settings', None)
+        if s['phase'] == 'off' and settings is not None and settings.available():
+            return settings
+        return None
+
+    def _own_page(self, settings):
+        """Whether a form came from the Mini's own page, opened at its address
+        or its name (kitchen-mac.local, or kitchen-mac.lan and the like from
+        a router). Any other web page the owner has open could post here
+        too, and nothing on this page asks for a password."""
+        host = self._host().lower()
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            if host.split('.')[0] != settings.hostname().lower():
+                return False
+        origin = self.headers.get('Origin')
+        if origin is None:
+            return True
+        try:
+            return (urllib.parse.urlsplit(origin).hostname or '').lower() == host
+        except ValueError:
+            return False
+
+    def _form(self, limit):
+        body = self._body(limit) or b''
+        fields = urllib.parse.parse_qs(body.decode('utf-8', 'replace'), keep_blank_values=True)
+        return {k: v[0] for k, v in fields.items()}
+
+    def _save_settings(self, ctl, settings):
+        with self.server.save_lock:
+            result = settings.save(self._form(8 * 1024))
+        old, name = result['old_hostname'], result['hostname']
+        go = None
+        if name != old:
+            ctl.hostname = name     # the setup screens name it too
+            # Opened by its old name: that name is gone, so go to the new one,
+            # once it's been announced
+            if self._host().lower() == old.lower() + '.local':
+                time.sleep(1.5)
+                go = f'http://{name}.local/?saved'
+        error, bad_name = result.get('error'), result.get('bad_name')
+        # Saved in place (web_settings.js): say how it went, and what changed on the page
+        if 'application/json' in (self.headers.get('Accept') or ''):
+            out = {'hostname': name, 'chime': result['chime'], 'note': result['note']}
+            if go:
+                out['go'] = go
+            if error:
+                out['error'] = error
+            if bad_name is not None:
+                out['bad_name'] = True
+            return self._send(200, json.dumps(out), kind='application/json')
+        if go:
+            return self._send(302, '', {'Location': go})
+        return self._send(200, settings_page(settings.read(), note=None if error else 'Saved',
+                                             error=error, bad_name=bad_name))
+
     def do_HEAD(self):
         self.do_GET()
 
@@ -240,6 +385,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, rom_page(s))
         if s['phase'] == 'starting' and path == '/':
             return self._send(200, rom_done_page())
+        settings = self._settings(s)
+        if settings and path == '/':
+            # Saved under a new name: the page moved to it, and says so there
+            saved = urllib.parse.urlsplit(self.path).query == 'saved'
+            return self._send(200, settings_page(settings.read(), note='Saved' if saved else None))
         return self._send(404, page('Not here', '<p>Nothing to set up right now.</p>'))
 
     def do_POST(self):
@@ -271,6 +421,14 @@ class Handler(BaseHTTPRequestHandler):
             except FormError as e:
                 return self._send(200, rom_page(s, str(e)))
             return self._rom_result(ctl, s, data)
+        settings = self._settings(s)
+        if settings and path in ('/settings', '/play'):
+            if not self._own_page(settings):
+                return self._send(403, page('Not here', "<p>Open the Mini's own page to change its settings.</p>"))
+            if path == '/play':
+                settings.play(self._form(512).get('chime', ''))
+                return self._send(200, 'ok', kind='text/plain')
+            return self._save_settings(ctl, settings)
         return self._send(404, page('Not here', '<p>Nothing to set up right now.</p>'))
 
     def _rom_result(self, ctl, s, data):
@@ -284,4 +442,5 @@ def make_server(controller, port=80, host=''):
     server = ThreadingHTTPServer((host, port), Handler)
     server.daemon_threads = True
     server.controller = controller
+    server.save_lock = threading.Lock()     # one save at a time
     return server

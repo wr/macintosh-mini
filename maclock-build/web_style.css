@@ -1,0 +1,164 @@
+/* SPDX-FileCopyrightText: 2026 Wells Riley */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* The same file as the Macintosh Mini ESP32's main/web_style.css: keep the two alike. */
+/* Every page's look: Mac OS 8's Platinum, as if Apple brought it back now.
+   Platinum windows with pinstriped title bars, bevelled buttons and pop-up
+   menus, a periwinkle default button with the old default ring, group boxes,
+   white list wells. Mac-sized controls, bigger where the pointer is a finger. */
+:root{color-scheme:light;--desk:#dcdce2;--win:#eeeef1;--win2:#e6e6ea;--edge:#a8a8b3;--hair:#c9c9d1;--ctl:#b4b4be;--line:#b4b4be;
+  --ink:#1d1d1f;--muted:#6b6b75;--accent:#5353cc;--accent-hi:#7878e8;--accent-edge:#4a4ab4;--soft:#e2e2f8;
+  --h:22px;--r:6px;--small:11px}
+@media (pointer:coarse){:root{--h:34px;--r:8px;--small:13px}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+.vh{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+html{background:var(--desk)}
+body{margin:0;padding:24px 16px;font:13px/1.4 -apple-system,BlinkMacSystemFont,system-ui,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  color:var(--ink);-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%}
+@media (pointer:coarse){body{font-size:15px;padding:16px 12px}}
+p{margin:0 0 12px}
+b{font-weight:600}
+a{color:var(--accent);text-underline-offset:2px}
+.small{font-size:12px;color:var(--muted)}
+@media (pointer:coarse){.small{font-size:13px}}
+.muted{font-size:var(--small);color:var(--muted)}
+.or{text-align:center;margin:14px 0 0}
+:focus-visible{outline:3px solid rgba(83,83,204,.45);outline-offset:1px}
+
+/* windows */
+.win{max-width:440px;margin:0 auto;background:linear-gradient(var(--win),var(--win2));border:1px solid var(--edge);border-radius:8px;
+  box-shadow:0 8px 22px rgba(20,20,50,.13),0 1px 2px rgba(20,20,50,.1)}
+.bar{display:flex;align-items:center;gap:8px;height:22px;padding:0 6px;border-radius:7px 7px 0 0;background:linear-gradient(#fafafb,#e1e1e6);
+  border-bottom:1px solid #b6b6c0;box-shadow:inset 0 1px 0 #fff}
+.bar::before,.bar::after{content:"";flex:1;height:11px;background:repeating-linear-gradient(#ababb7 0 1px,#fff 1px 2px)}
+.bar h1{margin:0;font-size:13px;font-weight:600;line-height:1;white-space:nowrap}
+@media (pointer:coarse){.bar{height:28px}.bar h1{font-size:15px}}
+.body{padding:16px}
+.body>:last-child{margin-bottom:0}
+
+/* fields: labels above them on the setup pages, beside them in a group's rows */
+label{display:block;margin:14px 0 5px;font-weight:600}
+form>label:first-child,.body>label:first-child{margin-top:0}
+input,select,button{font:inherit;color:var(--ink)}
+input[type=text],input[type=password],input[type=url],input:not([type]){display:block;width:100%;height:var(--h);padding:0 7px;
+  border:1px solid var(--ctl);border-radius:var(--r);background:#fff;box-shadow:inset 0 1px 1px rgba(0,0,0,.08);-webkit-appearance:none;appearance:none}
+/* Phones zoom into a field whose text is smaller than 16px */
+@media (pointer:coarse){input[type=text],input[type=password],input[type=url],input:not([type]),select{font-size:16px}}
+select{display:block;width:100%;height:var(--h);padding:0 27px 0 8px;border:1px solid var(--ctl);border-radius:var(--r);
+  -webkit-appearance:none;appearance:none;text-overflow:ellipsis;box-shadow:0 1px 0 rgba(0,0,0,.05);
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='4'%3E%3Cpath d='M0 0h7L3.5 4z' fill='%234d4d58'/%3E%3C/svg%3E") no-repeat right 7px center,
+    linear-gradient(#cfcfd6,#cfcfd6) no-repeat right 20px center/1px 12px,linear-gradient(#fff,#e8e8ed)}
+@media (pointer:coarse){select{padding-right:33px;background-position:right 10px center,right 26px center,0 0;background-size:auto,1px 18px,auto}}
+input[type=file]{display:block;width:100%;color:var(--muted)}
+input[type=file]::file-selector-button{font:inherit;font-weight:500;color:var(--ink);height:var(--h);padding:0 12px;margin-right:8px;
+  border:1px solid var(--ctl);border-radius:var(--r);background:linear-gradient(#fff,#e5e5ea);box-shadow:0 1px 0 rgba(0,0,0,.05)}
+
+/* bevelled buttons; the default one is periwinkle, in the old default ring */
+button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:var(--h);margin:0;padding:0 12px;font-weight:500;
+  border:1px solid var(--ctl);border-radius:var(--r);background:linear-gradient(#fff,#e5e5ea);box-shadow:0 1px 0 rgba(0,0,0,.05);
+  -webkit-appearance:none;appearance:none;white-space:nowrap;cursor:pointer;-webkit-tap-highlight-color:transparent}
+button:active:not([disabled]){background:linear-gradient(#d8d8df,#e6e6eb);box-shadow:inset 0 1px 2px rgba(0,0,0,.15)}
+button[disabled]{color:#a2a2ab;cursor:default}
+button.dflt{color:#fff;font-weight:600;padding:0 16px;border-color:var(--accent-edge);background:linear-gradient(var(--accent-hi),var(--accent));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 0 0 2px var(--win2),0 0 0 4px rgba(62,62,166,.3)}
+button.dflt:active:not([disabled]){background:linear-gradient(var(--accent),#4545b8)}
+button.dflt[disabled]{color:#fff;opacity:.6}
+button.dflt:focus-visible{outline-offset:5px}
+button.icon{width:var(--h);padding:0}
+.acts{display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-end;align-items:center;margin-top:18px}
+.linkbtn{display:inline;height:auto;padding:0;border:0;border-radius:0;background:none;box-shadow:none;color:var(--accent);font-weight:400;
+  text-decoration:underline;text-underline-offset:2px}
+.linkbtn:active:not([disabled]){background:none;box-shadow:none}
+
+/* a caution, as Mac OS put one */
+.err{display:flex;gap:8px;align-items:flex-start;padding:8px 10px;margin:0 0 12px;border:1px solid #d9b65a;border-radius:7px;background:#fff6d9;color:#3d3000}
+.err::before{content:"";flex:none;width:14px;height:13px;margin-top:2px;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='13'%3E%3Cpath d='M7 .8l6.4 11.4H.6z' fill='%23f3c534' stroke='%23826a14' stroke-linejoin='round'/%3E%3Cpath d='M7 4.6v3.8' stroke='%23000' stroke-width='1.6' stroke-linecap='round'/%3E%3Ccircle cx='7' cy='10.3' r='.9'/%3E%3C/svg%3E") no-repeat}
+
+/* toasts at the top: a note fades by itself, a problem stays until it's closed */
+.toast{position:fixed;top:14px;left:0;right:0;z-index:20;display:flex;align-items:center;gap:8px;width:max-content;max-width:calc(100% - 24px);
+  margin:0 auto;padding:7px 12px 7px 9px;font-weight:500;background:#fafafc;border:1px solid #b0b0bb;border-radius:10px;
+  box-shadow:0 10px 30px rgba(20,20,50,.22),0 1px 2px rgba(20,20,50,.1);animation:toast-in .2s ease-out}
+.toast::before{content:"";flex:none;width:18px;height:18px;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18'%3E%3Ccircle cx='9' cy='9' r='8.5' fill='%235f5fd6'/%3E%3Cpath d='M5.2 9.3l2.5 2.5 5.1-5.4' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat}
+.toast.ok{animation:toast-in .2s ease-out,toast-out .3s ease-in 2.5s forwards}
+.toast.bad{align-items:flex-start;max-width:min(420px,calc(100% - 24px))}
+.toast.bad::before{height:16px;margin-top:1px;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='16'%3E%3Cpath d='M9 1l8 14H1z' fill='%23f3c534' stroke='%23826a14' stroke-linejoin='round'/%3E%3Cpath d='M9 5.6v4.6' stroke='%23000' stroke-width='1.8' stroke-linecap='round'/%3E%3Ccircle cx='9' cy='12.7' r='1.05'/%3E%3C/svg%3E") no-repeat}
+.toast .x{flex:none;width:20px;height:20px;margin-left:4px;padding:0;border:0;background:none;box-shadow:none;color:var(--muted);font-size:16px;line-height:1}
+.toast .x:hover{color:var(--ink)}
+@media (pointer:coarse){.toast{top:10px;padding:9px 12px 9px 10px}.toast .x{width:32px;height:32px;margin:-7px -8px -7px 0;font-size:20px}}
+@keyframes toast-in{from{opacity:0;transform:translateY(-8px)}}
+@keyframes toast-out{to{opacity:0;visibility:hidden;transform:translateY(-8px)}}
+@media (prefers-reduced-motion:reduce){
+  @keyframes toast-in{from{opacity:0}}
+  @keyframes toast-out{to{opacity:0;visibility:hidden}}}
+/* the field a problem is about */
+input.bad{border-color:#c9922a;box-shadow:0 0 0 3px rgba(222,160,40,.35)}
+
+/* group boxes, and rows of label and control */
+.grp{margin:0;border:1px solid var(--hair);border-radius:7px;box-shadow:0 1px 0 #fff,inset 0 1px 0 #fff}
+fieldset.grp{margin:14px 0 0;padding:0 0 2px;min-width:0;box-shadow:0 1px 0 #fff}
+legend{padding:0 5px;margin-left:7px}
+.r{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:34px;padding:6px 10px}
+.r+.r{border-top:1px solid var(--hair);box-shadow:inset 0 1px 0 #fff}
+.r>label{margin:0;font-weight:400;white-space:nowrap}
+.v{display:flex;align-items:center;justify-content:flex-end;gap:6px;min-width:0}
+.r select{width:auto;max-width:180px;min-width:0}
+.r input[type=text]{width:132px;min-width:0}
+.sfx{color:var(--muted)}
+.gnote{font-size:var(--small);color:var(--muted);margin:0;padding:0 10px 6px}
+.foot{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:14px}
+.foot>button{margin-left:auto}
+@media (pointer:coarse){.r{min-height:48px;padding:7px 12px}.r select{max-width:200px}.r input[type=text]{width:150px}.gnote{padding:0 12px 8px}}
+
+/* checkboxes */
+input[type=checkbox]{-webkit-appearance:none;appearance:none;flex:none;width:14px;height:14px;margin:0;border:1px solid var(--ctl);border-radius:4px;
+  background:linear-gradient(#fff,#e8e8ed);box-shadow:0 1px 0 rgba(0,0,0,.05);cursor:pointer}
+input[type=checkbox]:checked{border-color:var(--accent-edge);box-shadow:inset 0 1px 0 rgba(255,255,255,.28);
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='8'%3E%3Cpath d='M1.2 4.2l2.6 2.6L8.8 1.2' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat center/9px 7px,
+    linear-gradient(var(--accent-hi),var(--accent))}
+.check{display:flex;align-items:center;gap:6px;margin:0;font-weight:600;cursor:pointer}
+@media (pointer:coarse){input[type=checkbox]{width:20px;height:20px;border-radius:5px}input[type=checkbox]:checked{background-size:12px 9px,auto}.check{gap:8px}}
+
+/* sliders: the pointed thumb over tick marks; --f (0 to 1) is how far along */
+input[type=range]{--tw:11px;--th:14px;-webkit-appearance:none;appearance:none;width:139px;height:20px;margin:0;padding:0;cursor:pointer;
+  background:linear-gradient(90deg,#a3a3ae 1px,transparent 1px) calc(var(--tw) / 2 - .5px) 100%/calc((100% - var(--tw)) / 4) 3px repeat-x}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;box-shadow:inset 0 0 0 1px var(--line);
+  background:linear-gradient(90deg,var(--accent) calc(var(--tw) / 2 + var(--f,0) * (100% - var(--tw))),#fff 0)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:var(--tw);height:var(--th);margin-top:calc(2px - var(--th) / 2);border:0;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='14' viewBox='0 0 11 14'%3E%3ClinearGradient id='g' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23fff'/%3E%3Cstop offset='1' stop-color='%23d4d4dc'/%3E%3C/linearGradient%3E%3Cpath d='M1.5.5h8a1 1 0 0 1 1 1v7.2l-5 4.8-5-4.8V1.5a1 1 0 0 1 1-1z' fill='url(%23g)' stroke='%23898995'/%3E%3C/svg%3E") no-repeat center/100% 100%;
+  filter:drop-shadow(0 1px 0 rgba(0,0,0,.12))}
+input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:#fff;box-shadow:inset 0 0 0 1px var(--line)}
+input[type=range]::-moz-range-progress{height:4px;border-radius:2px 0 0 2px;background:var(--accent)}
+input[type=range]::-moz-range-thumb{width:var(--tw);height:var(--th);border:0;border-radius:0;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='14' viewBox='0 0 11 14'%3E%3ClinearGradient id='g' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23fff'/%3E%3Cstop offset='1' stop-color='%23d4d4dc'/%3E%3C/linearGradient%3E%3Cpath d='M1.5.5h8a1 1 0 0 1 1 1v7.2l-5 4.8-5-4.8V1.5a1 1 0 0 1 1-1z' fill='url(%23g)' stroke='%23898995'/%3E%3C/svg%3E") no-repeat center/100% 100%}
+@media (pointer:coarse){input[type=range]{--tw:15px;--th:19px;width:159px;height:24px}}
+
+/* white list wells; a row of one can be a button */
+.well{background:#fff;border:1px solid var(--line);border-radius:6px;box-shadow:inset 0 1px 1px rgba(0,0,0,.07)}
+.well>:first-child{border-top-left-radius:5px;border-top-right-radius:5px}
+.well>:last-child{border-bottom-left-radius:5px;border-bottom-right-radius:5px}
+.opt{display:flex;width:100%;height:auto;min-height:56px;align-items:center;gap:12px;padding:10px 12px;border:0;border-radius:0;
+  background:none;box-shadow:none;text-align:left;font-weight:400;white-space:normal}
+.opt+.opt{border-top:1px solid #ebebef}
+.opt:active:not([disabled]){background:var(--soft);box-shadow:none}
+.opt .t{flex:1;min-width:0}
+.opt b{display:block}
+.opt .d{display:block;font-size:12px;color:var(--muted)}
+.opt::after{content:"";flex:none;width:7px;height:12px;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='12'%3E%3Cpath d='M1 1l5 5-5 5' fill='none' stroke='%239a9aa6' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat}
+@media (pointer:coarse){.opt{min-height:64px}.opt .d{font-size:13px}}
+.tag{display:inline-block;font-size:10px;font-weight:600;line-height:15px;padding:0 5px;border-radius:4px;color:#4444b2;background:var(--soft);
+  margin-left:6px;vertical-align:1px}
+@media (pointer:coarse){.tag{font-size:11px;line-height:17px}}
+
+/* progress */
+.prog{height:12px;margin:6px 0 8px;border:1px solid var(--line);border-radius:6px;background:#fff;box-shadow:inset 0 1px 1px rgba(0,0,0,.08);overflow:hidden}
+.prog i{display:block;height:100%;background:linear-gradient(var(--accent-hi),var(--accent));box-shadow:inset 0 1px 0 rgba(255,255,255,.3)}
+
+/* adding a disk: Upload…, or a link and Download */
+.up{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.addrow{display:flex;gap:6px;margin-top:8px}
+.addrow input{flex:1;min-width:0;width:auto}
+.hint{font-size:var(--small);color:var(--muted);margin:8px 0 0}
