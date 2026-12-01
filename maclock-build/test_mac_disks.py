@@ -304,6 +304,16 @@ class Adding(Base):
                          ('done', 'l', 'System 7.hda', 'System 7.hda'))
         self.assertEqual(self.files()[1], 'System 7.hda')
 
+    def test_link_with_a_space_in_it(self):
+        asked = []
+
+        class Response(io.BytesIO):
+            headers = {}
+        self.d.opener = lambda u: asked.append(u) or Response(partitioned('Caf\u00e9'))
+        self.d.fetch_link('https://example.com/My Disks/Caf\u00e9 1.hda', spawn=lambda fn: fn())
+        self.assertEqual(asked, ['https://example.com/My%20Disks/Caf%C3%A9%201.hda'])
+        self.assertEqual(self.d.listing()['job']['file'], 'Caf- 1.hda')
+
     def test_link_to_something_else(self):
         job = self.link('https://example.com/page.html', b'<html>' + bytes(5000))
         self.assertEqual((job['state'], job['why']), ('failed', md.NOT_A_DISK))
