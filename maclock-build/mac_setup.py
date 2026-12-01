@@ -871,6 +871,7 @@ def serve():
     controller.system.pause_emulator(False)     # in case a copy was cut short by a restart of this
     try:
         controller.disks.settle()       # deletes the disks that were waiting for a restart
+        controller.disks.sweep()        # and what an upload cut short left behind
     except Exception as e:
         print(f'mac-setup: disks: {_describe(e)}', file=sys.stderr, flush=True)
     web = WebServer(controller, mac_setup_web.make_server)
