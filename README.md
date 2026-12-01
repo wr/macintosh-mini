@@ -68,10 +68,6 @@ _Optional:_ If you want to skip the automatic script and install everything your
 
 Ask in the help forum on [Wells Workshop on Discord](https://discord.gg/gACNgfyB7k), where other builders can help too. Found a bug or want a feature? Open a [GitHub issue](https://github.com/wr/macintosh-mini/issues).
 
-## Credits
-
-Startup chimes and crash sounds are mirrored from D. Schaub's Apple Sounds collection at <https://froods.ca/~dschaub/sound.html>. All sounds are © Apple, Inc.
-
 ## Donate
 
 While this project is free and open source, donations are deeply appreciated, and make ongoing development and support possible.
@@ -84,5 +80,3 @@ Copyright © 2026 Wells Riley.
 - **Hardware** (the boards, the bezel and the USB port jig): [CERN-OHL-S-2.0](./LICENSES/CERN-OHL-S-2.0.txt)
 - **Software** ([`setup.sh`](./setup.sh) and [`maclock-build/`](./maclock-build/)): [GPL-3.0-or-later](./LICENSES/GPL-3.0-or-later.txt)
 - **Everything else** (docs, drawings, photos): [CC BY-SA 4.0](./LICENSES/CC-BY-SA-4.0.txt)
-
-The [Mac chimes](./emulators/chimes/) are Apple's and the display overlay is Waveshare's; neither is covered. [`REUSE.toml`](./REUSE.toml) maps every file.
