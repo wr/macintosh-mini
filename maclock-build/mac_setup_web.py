@@ -16,6 +16,7 @@
 # like the Macintosh Mini ESP32's (web_style.css is its stylesheet).
 # ####################################
 
+import hmac
 import html
 import ipaddress
 import json
@@ -116,6 +117,7 @@ SCREEN_JS = _asset('web_screen.js')
 ICON = ('<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" '
         'stroke-linejoin="round" aria-hidden="true">')
 PIECE_MAX = 4 * 1024 * 1024     # of an upload, in one request
+COPY_STALL_S = 30               # a copy of a disk that isn't being taken is given up: the Mac is paused for it
 PLAY_ICON = ('<svg width="7" height="8" viewBox="0 0 7 8" aria-hidden="true">'
              '<path d="M0 0l7 4-7 4z" fill="currentColor"/></svg>')
 
@@ -509,6 +511,10 @@ class Handler(BaseHTTPRequestHandler):
     def _disks_copy(self, disks):
         from mac_disks import DiskError
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        # Only from the Disks window, which was told the key: a browser asks for a
+        # link on any other site's page without saying where it's from
+        if not hmac.compare_digest(query.get('key', [''])[0].encode(), disks.key.encode()):
+            return self._send(403, page('Not here', "<p>Open the Mini's own page to copy a disk.</p>"))
         try:
             name, f = disks.copy_open(query.get('file', [''])[0])
         except DiskError as e:
@@ -523,6 +529,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Cache-Control', 'no-store')
             self.end_headers()
             self.close_connection = True                    # its end is the end of the disk
+            self.connection.settimeout(COPY_STALL_S)        # (a timeout is an OSError)
             if self.command != 'HEAD':
                 for block in disks.copy_blocks(f):
                     self.wfile.write(block)

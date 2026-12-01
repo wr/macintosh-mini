@@ -37,6 +37,7 @@
 
 import json
 import os
+import secrets
 import stat
 import sys
 import threading
@@ -56,6 +57,8 @@ BLOCK = 1 << 20
 NOT_A_DISK = "That file isn't a Mac disk image."
 CANT_WRITE = "The Mini couldn't write to its SD card. Is it full?"
 BUSY = 'Another disk is on its way in. Try again when it’s done.'
+FULL = 'The SD card is full. Delete a disk to make room.'
+STOPPED = 'The upload stopped part way. Try again, and keep the page open until it’s done.'
 
 
 class DiskError(Exception):
@@ -254,6 +257,10 @@ class Incoming:
         if self.limit:
             data = data[:max(0, self.limit - self.taken)]
         self.taken += len(data)
+        # However long it said it was (a link may not say, and a .zip can say
+        # anything), the card is never filled: it's the Pi's system disk too
+        if data and self.disks.free() < SPARE:
+            raise DiskError(FULL, fatal=True)
         try:
             self.f.write(data)
         except OSError:
@@ -364,6 +371,10 @@ class Disks:
         self.inflated = 0               # ...and unpacked
         self.last_piece = 0.0
         self.paused = False             # the Mac, for a copy
+        # What a copy has to be asked for with. The window is told it (/disks.json, which
+        # another site's page can't read); a link to a copy alone, on any other page,
+        # would otherwise pause the Mac for as long as its disk takes to send
+        self.key = secrets.token_urlsafe(16)
 
     # --- the owner's files -------------------------------------------------
     def owner(self):
@@ -500,6 +511,27 @@ class Disks:
             self._save_state(state)
         return state
 
+    def sweep(self):
+        """Deletes what a disk on its way in left behind when this stopped
+        (an update, the power): its NAME.part, which the window doesn't show.
+        For when the service starts, with nothing on its way in."""
+        try:
+            names = os.listdir(self.home)
+        except OSError:
+            return
+        for name in names:
+            if not name.endswith('.part') or suffix(name[:-5]) not in DISK_SUFFIXES + ('.zip',):
+                continue
+            path = os.path.join(self.home, name)
+            f = self.open_disk(path)        # the owner's plain file, not a link
+            if f is None:
+                continue
+            f.close()
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
     def _unlink(self, file, size):
         """Deletes a disk in the home folder, if it's still the one meant."""
         path = os.path.join(self.home, file)
@@ -568,7 +600,7 @@ class Disks:
             return {'free': max(0, self.free() - SPARE), 'mac': self.system.emulator_running(),
                     'disks': [{k: d[k] for k in shown} for d in self.entries(state)],
                     # "Get Mac OS 8.1 again" isn't on the Pi: the installer fetches that disk
-                    'ours': True, 'job': dict(self.job)}
+                    'ours': True, 'job': dict(self.job), 'key': self.key}
 
     def _find(self, file, state=None):
         for d in self.entries(state):
@@ -625,7 +657,7 @@ class Disks:
                     self.incoming.abort()
                     self.incoming = None
                     self.finish(False, 'The upload stopped part way.')
-                raise DiskError('The upload stopped part way. Try again, and keep the page open until it’s done.')
+                raise DiskError(STOPPED)
             self.last_piece = self.clock()
             piece = len(data)
             try:
@@ -646,6 +678,9 @@ class Disks:
                 self.job['done'] = min(done, size)
                 if not last:
                     return {}
+                # All of it, or it isn't the disk: a short one would be mounted as it is
+                if (self.inflated != size or not self.inflate.eof) if self.inflate else self.expect != size:
+                    raise DiskError(STOPPED)
                 file = self.incoming.end()
                 self.incoming = None
                 self._add_to_prefs(file)
@@ -730,7 +765,12 @@ class Disks:
                 if self._last_startup(d, state):
                     raise DiskError("That's the only disk your Mac can start up from.")
                 self._set_lines(lambda lines: [p for p in lines if p != d['written']])
-            self._changed(state, file)
+            if d['pending']:
+                # Changed back before a restart: it's as the Mac has it again. (Still
+                # waiting, it would pass for a disk the Mac doesn't have open.)
+                state['changed'].pop(file, None)
+            else:
+                self._changed(state, file)
             self._save_state(state)
 
     def mark(self, file, on):
