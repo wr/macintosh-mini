@@ -3,6 +3,10 @@
 Notable changes to the macintosh-mini installer (`setup.sh`). Re-running on an
 existing Pi shows the entries added since the installed version.
 
+## [1.15.0] - 2026-12-01
+- A new install asks which main board your Mac has. The revision is printed on the board. Updating doesn't ask.
+- To set it later, run the installer and pick Edit settings, then Main board.
+
 ## [1.14.0] - 2026-12-01
 - Your Mac's web page is now your choice: the installer asks whether you want it, and this update asks once. Setting up Wi-Fi from a phone works either way.
 - To change it later, run the installer and pick Edit settings, then Web page.

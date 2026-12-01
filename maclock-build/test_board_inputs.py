@@ -202,9 +202,10 @@ class ChipDialReads(unittest.TestCase):
     def test_read_at_first_then_left_alone(self):
         self.assertTrue(self.dial.active(0.01))
         self.assertFalse(self.dial.active(bc.DIAL_QUIET_S + 0.01))
-        self.assertFalse(self.dial.active(60.0))
+        self.assertFalse(self.dial.active(bc.DIAL_QUIET_S + 0.02))
 
     def test_an_edge_starts_it_reading_until_it_is_still(self):
+        self.dial.active(9.99)          # the once-a-second read, out of the way
         self.assertFalse(self.dial.active(10.0))
         self.edge()
         self.assertTrue(self.dial.active(10.0))
@@ -213,6 +214,14 @@ class ChipDialReads(unittest.TestCase):
         self.assertTrue(self.dial.active(10.04))
         self.assertTrue(self.dial.active(10.04 + bc.DIAL_QUIET_S - 0.001))
         self.assertFalse(self.dial.active(10.04 + bc.DIAL_QUIET_S + 0.001))
+
+    def test_read_once_a_second_even_when_nothing_moved(self):
+        # Clears a change the chip reported while it was being read, which
+        # would otherwise never be reported again.
+        self.assertFalse(self.dial.active(0.5))
+        self.assertTrue(self.dial.active(bc.DIAL_KEEPALIVE_S + 0.01))
+        self.assertFalse(self.dial.active(bc.DIAL_KEEPALIVE_S + 0.02))
+        self.assertTrue(self.dial.active(2 * bc.DIAL_KEEPALIVE_S + 0.02))
 
     def test_both_contacts_are_watched(self):
         self.assertEqual([(h, line) for h, line, _ in self.lg.callbacks],

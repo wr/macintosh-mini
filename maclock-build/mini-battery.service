@@ -5,8 +5,9 @@ After=mini-board.service
 
 [Service]
 Type=simple
+# Only a rev 2027.01 board has a gauge; on every other board this never starts.
+ExecCondition=/bin/grep -qx BOARD=2027.01 /etc/macintosh-mini.conf
 ExecStart=/usr/bin/python3 /usr/local/bin/mini_battery.py
-# Ends at once, cleanly, on boards with no gauge.
 Restart=on-failure
 RestartSec=10
 

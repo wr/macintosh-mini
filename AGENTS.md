@@ -76,15 +76,15 @@ open the display. Reading the whole window costs 45 ms on a Zero 2 W; the memory
 - The earlier boards that were built and sold say rev 2026.09 on the silk (`fad641b`). Anything
   about those boards means 2026.09, even where it says "2026.10": rev 2026.10 was never built.
 - Rev 2027.01 (one board for the Pi and ESP32-P4 builds, with an input chip and a battery gauge
-  on I²C) is not on `main`: it isn't built or tested. Its Pi software is, behind a check, and has
-  never run on one. GPIO 10, 11 and 27 mean different things on the two boards: the dial and a
-  button up to 2026.11, SDA, SCL and INT on 2027.01. `mini_board.py` decides at start-up from the
-  2027.01 interposer's pull-ups on SDA and SCL (older boards have none; INT isn't tested, the
-  chip holds it low while the Mac is off) and only then loads `maclock-2027.dts`; that overlay
-  never goes in `config.txt`. Any doubt before the pull-ups are found means an older board and
-  the Pi's pins. Once they are found the helpers never use the Pi's pins, chip or no chip: read
-  as the old power button, INT would shut the Mac down. `BOARD` in `/etc/macintosh-mini.conf`
-  overrides the check; updates pin existing Minis to `2026.11` so they are never checked.
+  on I²C) is not on `main`: it isn't built or tested. Its Pi software is, and has never run on
+  one. GPIO 10, 11 and 27 mean different things on the two: the dial and a button up to 2026.11,
+  SDA, SCL and INT on 2027.01. The software is told which board a Mac has and never guesses:
+  the installer asks on a new install and records `BOARD=<rev>` in `/etc/macintosh-mini.conf`
+  (2026.02, 2026.05, 2026.09 and 2026.11 are the released boards; no line means one of them).
+  Working it out from the pins was tried twice and could be fooled both times. Only
+  `BOARD=2027.01` runs `mini_board.py` and loads `maclock-2027.dts`, which never goes in
+  `config.txt`, and on that board the helpers never use the Pi's pins: read as the old power
+  button, INT would shut the Mac down.
 
 ## KiCad
 Three tools, three jobs:

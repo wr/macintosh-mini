@@ -7,17 +7,16 @@
 // main board's TCA9554 (dial, buttons, charging status) is reached over a
 // bit-banged bus on GPIO 10 (SDA) and GPIO 11 (SCL). Its INT line is GPIO 27.
 //
-// mini_board.py loads this at start-up, and only on a Mini that has the
-// 2027.01 board: on the 2026.11 and earlier boards those three pins are the
-// dial and a button, so it must never go in config.txt.
+// mini_board.py loads this at start-up, and only on a Mac whose settings say
+// it has the 2027.01 board: on the 2026.11 and earlier boards those three
+// pins are the dial and a button, so it must never go in config.txt.
 //
 // The battery gauge at 0x36 is on the same bus but is left without a kernel
 // driver on purpose: mini_board.py and mini_battery.py read it themselves, so
 // nothing resets it or changes its settings behind our back.
 //
-// No pulls are set here. mini_board.py sets them before loading this: off
-// when the interposer's resistors are there, the Pi's own pull-ups when a
-// board is wired by hand without them.
+// No pulls are set here. mini_board.py turns the Pi's own pull-ups on before
+// loading this, for a board wired by hand without the interposer's resistors.
 
 / {
     compatible = "brcm,bcm2835";
@@ -41,10 +40,14 @@
                     gpio-controller;
                     #gpio-cells = <2>;
                     interrupt-parent = <&gpio>;
-                    // INT is a level, low until the chip is read. Asking
-                    // for the level (8), not the falling edge, means a
-                    // change that lands mid-read can't be missed.
-                    interrupts = <27 8>;
+                    // INT, on its falling edge. Asking for the low level
+                    // would catch a change that lands while the chip is
+                    // being read, but INT may also sit low for good if the
+                    // chip loses power (no battery), and a level interrupt
+                    // would then never stop firing. brightness_control.py
+                    // reads the chip once a second instead, which clears a
+                    // missed one.
+                    interrupts = <27 2>;
                     gpio-line-names = "DIAL_B", "DIAL_A", "SW2", "SW1",
                                       "CHG_FULL", "CHG_CHARGING", "", "";
                 };

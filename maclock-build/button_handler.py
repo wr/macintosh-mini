@@ -10,7 +10,8 @@
 # Button 2: GPIO 26 (Pin 37)
 #
 # On a rev 2027.01 main board the buttons are on its input chip instead
-# (SW1 on P3, SW2 on P2). mini_board.py says which board this is.
+# (SW1 on P3, SW2 on P2). BOARD in /etc/macintosh-mini.conf says which board
+# the Mac has (mini_board.py).
 #
 # Edit the COMMANDS / DOUBLE_COMMANDS / HOLD_COMMANDS dicts below to set what
 # each button does.

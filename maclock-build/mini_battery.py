@@ -20,7 +20,8 @@
 # This only reads. The gauge's settings are mini_board.py's business, and its
 # MODE register (EnSleep) is never written by anything.
 #
-# Does nothing on boards before rev 2027.01: they have no gauge.
+# Only a rev 2027.01 board has a gauge. mini-battery.service doesn't start
+# this on any other, and run by hand there it says so and stops.
 #
 # Not tried on a 2027.01 board yet: none had been built when this was written.
 #
@@ -103,7 +104,7 @@ def publish(text, path=BATTERY_FILE):
 
 def main():
     if mini_board.answer() != mini_board.NEW:
-        log('mini-battery: no rev 2027.01 board, so no battery gauge')
+        log('mini-battery: no rev 2027.01 board answering, so no battery gauge')
         return 0
 
     import lgpio

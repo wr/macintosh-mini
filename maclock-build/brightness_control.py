@@ -7,8 +7,8 @@
 #
 # Rotary encoder brightness control for Waveshare 2.8" DPI LCD.
 # Encoder CLK on GPIO 11, DT on GPIO 10. On a rev 2027.01 main board the
-# dial is on its input chip instead (A on P1, B on P0); mini_board.py says
-# which board this is.
+# dial is on its input chip instead (A on P1, B on P0). BOARD in
+# /etc/macintosh-mini.conf says which board the Mac has (mini_board.py).
 # Controls backlight via the kernel pwm-gpio driver on GPIO 18.
 #
 # March 26, 2026 - https://wells.ee/projects/macintosh-mini/
@@ -90,6 +90,11 @@ TRANSITION = [
 # and it is sampled every POLL_S from then until it has been still this long.
 DIAL_QUIET_S = 0.05
 DIAL_RETRY_S = 5.0     # how often to look again for an input chip that wouldn't open
+# The chip tells the Pi of a change by pulling one line low, and lets go when
+# it is read. A change that lands in the middle of a read can be missed, and
+# then nothing more would ever be reported. Reading it this often anyway
+# clears that, for the buttons too.
+DIAL_KEEPALIVE_S = 1.0
 
 level = 100    # dial position, 0-100
 h = None
@@ -315,6 +320,7 @@ class ChipDial:
             self.callbacks.append(
                 lg.callback(handle, line, lg.BOTH_EDGES, self._edge))
         self.last_edge = time.monotonic() if now is None else now
+        self.last_read = self.last_edge
         self.reading = True
 
     def _edge(self, chip, line, level, tick):
@@ -329,7 +335,10 @@ class ChipDial:
             self.moved.clear()
             self.last_edge = now
         self.reading = now - self.last_edge < DIAL_QUIET_S
-        return self.reading
+        if self.reading or now - self.last_read >= DIAL_KEEPALIVE_S:
+            self.last_read = now
+            return True
+        return False
 
     def sleep(self, busy):
         if busy or self.reading:

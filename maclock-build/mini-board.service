@@ -1,22 +1,22 @@
 [Unit]
-Description=Macintosh Mini: which main board is fitted
-# Decides which pins the dial and buttons are on. brightness-control starts
-# before sysinit.target, so this does as well, but it is not ordered before
-# it: the backlight must not wait. brightness_control.py lights the screen,
-# then waits for this answer before it opens the dial. On the boards before
-# rev 2027.01 this reads two pins and is done.
+Description=Macintosh Mini: set up the rev 2027.01 main board's input chip
+# Only for a Mac whose settings say it has that board; on every other board
+# this never starts. brightness-control starts before sysinit.target and so
+# may this, but nothing waits on it except the two helpers named here:
+# brightness_control.py lights the screen first and then asks for its answer.
 DefaultDependencies=no
 After=local-fs.target systemd-udevd.service sys-kernel-config.mount
-# On a rev 2027.01 board it loads an overlay, which needs configfs mounted.
+# It loads an overlay, which needs configfs mounted.
 Wants=sys-kernel-config.mount
-Before=button-handler.service mini-battery.service sysinit.target shutdown.target
+Before=button-handler.service mini-battery.service shutdown.target
 Conflicts=shutdown.target
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+ExecCondition=/bin/grep -qx BOARD=2027.01 /etc/macintosh-mini.conf
 ExecStart=/usr/bin/python3 /usr/local/bin/mini_board.py
-# The helpers go ahead on the old pins if this never answers.
+# The helpers give up on it after 20 s (ANSWER_WAIT_S in mini_board.py).
 TimeoutStartSec=15
 
 [Install]
