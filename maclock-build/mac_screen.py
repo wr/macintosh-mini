@@ -24,28 +24,39 @@
 #                         m X Y         pointer to (X, Y)
 #                         b 1 | b 0     button down, up
 #                         k CODE 1 | 0  key down, up (an X key code)
-#   from it:              'F', length (u32), then u16 width, height, bytes a
+#   from it:              a letter (below), length (u32), then u16 width, height, bytes a
 #                         row, runs; runs x (u16 first row, u16 rows); the
-#                         rows' pixels, 4 bytes each (blue, green, red, -).
-#                         Little-endian. Only the rows that changed.
+#                         rows' pixels. Little-endian. Only the rows that changed.
 #
-# Reading the whole screen costs about 45 ms on a Pi Zero 2 W, nearly all of
-# it the display server's; the rows round the pointer cost about 10. The
-# display says when the emulator has drawn (the DAMAGE extension) but not
-# where: the emulator redraws its whole window, and each separate read costs
-# half a millisecond before its first pixel, so hunting for the change in
-# many small reads is no cheaper than reading it all. So: each time the
-# emulator draws while the pointer is being moved, the rows round the pointer
-# are read at once, which is what makes the pointer keep up; the whole screen
-# is read a few times a second while drawing goes on, and once more when the
-# Mac has been still for a moment. Nothing drawn, nothing read; no page
-# open, nothing at all.
+# Where the screen is read from. The emulator keeps the Mac's screen in its
+# own memory, a plain block of pixels as Mac OS wrote them, and the owner
+# may read the owner's own programs' memory (/proc/<pid>/mem). The reader
+# finds the block by looking in the emulator's memory for a colourful
+# stretch of what the window shows, then reads the screen from there: under
+# a millisecond for all of it on a Pi Zero 2 W, against about 45 ms from the
+# window, nearly all of that the display server's. It reads each time the
+# display says the emulator has drawn (the DAMAGE extension) and at no other
+# time, and checks now and then that the block still matches the window.
+#
+# That works while Mac OS is set to Thousands or Millions of colours, where
+# a pixel is its own colour. At 256 colours or fewer a pixel is a number in
+# a palette the reader can't see, so then, and wherever the memory can't be
+# found or read, the screen comes from the window instead: the rows round
+# the pointer at once while it's being moved, the whole screen at most every
+# 150 ms while drawing goes on, and once more when the Mac has been still.
+#
+#   from the reader the first byte says which pixels follow:
+#     'F'  the window's: 4 bytes each, blue, green, red, one to skip
+#     'G'  the Mac's at Thousands: 2 bytes each, big-endian 0RRRRRGGGGGBBBBB
+#     'H'  the Mac's at Millions: 4 bytes each, one to skip, red, green, blue
 #
 # The page opens a WebSocket at /screen.
 # To the page:
-#   binary  0x01, then zlib data: u8 bits per pixel (32), u8 flags (0), u16
-#           width, u16 height, u16 bytes per row, u16 runs, runs x (u16 first
-#           row, u16 rows), then the rows' pixels, run after run.
+#   binary  0x01, then zlib data: u8 bits per pixel, u8 flags, u16 width, u16
+#           height, u16 bytes per row, u16 runs, runs x (u16 first row, u16
+#           rows), then the rows' pixels, run after run. 16 bits are the
+#           Mac's own, as the ESP32 sends them; 32 are the window's, or with
+#           flag 4 the Mac's.
 #   text    "using" (this page has the Mac), "watching", "taken" (another
 #           page took it), "." (nothing new for 2 s), "restart now" (what
 #           Restart does here: the Mac restarts at once)
@@ -87,6 +98,12 @@ POINTER_BELOW = 24      # right of where it points, and a little is spare
 POINTER_S = 1.5         # how long after it last moved the pointer is still followed
 WHOLE_EVERY_S = 0.15    # while the Mac keeps drawing, the whole screen is read this often
 SETTLE_S = 0.12         # still for this long, the whole screen is read to be sure
+STRETCH = 48            # pixels of the window looked for in the emulator's memory
+AFTER_INPUT_S = 0.25    # after the mouse or a key, the memory is read without waiting to be told
+CHECK_S = 3             # how often the memory is checked against the window
+FIND_S = 5              # how often the memory is looked for when it wasn't found
+# What the reader's first byte says about the pixels: (bits, flags) for the page
+KINDS = {b'F': (32, 0), b'G': (16, 0), b'H': (32, 4)}
 QUIET_S = 2             # say "." when nothing has been sent for this long
 WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 MOST_TEXT = 128 * 1024  # of one message from a page
@@ -307,18 +324,146 @@ def changed_runs(old, new, row, height):
     return runs
 
 
-def frame_parts(width, height, row, runs, data):
+def frame_parts(width, height, row, runs, data, kind=b'F'):
     """What the reader writes for one read, in pieces to write one after
     another: the rows in `runs` out of `data`, which aren't copied."""
     head = struct.pack('<4H', width, height, row, len(runs))
     head += b''.join(struct.pack('<2H', y, n) for y, n in runs)
     view = memoryview(data)
     rows = [view[y * row:(y + n) * row] for y, n in runs]
-    return [b'F' + struct.pack('<I', len(head) + sum(len(r) for r in rows)) + head] + rows
+    return [kind + struct.pack('<I', len(head) + sum(len(r) for r in rows)) + head] + rows
 
 
-def frame_message(width, height, row, runs, data):
-    return b''.join(frame_parts(width, height, row, runs, data))
+def frame_message(width, height, row, runs, data, kind=b'F'):
+    return b''.join(frame_parts(width, height, row, runs, data, kind))
+
+
+# --- the Mac's screen in the emulator's own memory -------------------------------
+
+def mac_pixels(kind, pixels):
+    """Window pixels (blue, green, red, one to skip) as the Mac keeps them:
+    kind 'G' at Thousands, 'H' at Millions."""
+    out = bytearray()
+    for i in range(0, len(pixels), 4):
+        b, g, r = pixels[i], pixels[i + 1], pixels[i + 2]
+        if kind == b'G':
+            v = (r >> 3) << 10 | (g >> 3) << 5 | b >> 3
+            out += bytes((v >> 8, v & 255))
+        else:
+            out += bytes((0, r, g, b))
+    return bytes(out)
+
+
+def emulator_pid(names=('BasiliskII', 'SheepShaver'), proc='/proc'):
+    """The owner's emulator, or None."""
+    try:
+        pids = os.listdir(proc)
+    except OSError:
+        return None
+    for pid in pids:
+        if not pid.isdigit():
+            continue
+        try:
+            if os.stat(f'{proc}/{pid}').st_uid != os.getuid():
+                continue
+            with open(f'{proc}/{pid}/comm') as f:
+                if f.read().strip() in names:
+                    return int(pid)
+        except OSError:
+            continue
+    return None
+
+
+def anonymous_starts(maps_text):
+    """[(start, readable bytes from there)] for each piece of memory a
+    program has that it can read and that isn't a file. The emulator's
+    screen begins where one of these does. A block is listed in pieces when
+    parts of it are protected differently (the emulators do that to their
+    screen, to see what Mac OS changes), and it may sit right against other
+    blocks, so each piece is given with everything readable that follows it."""
+    pieces = []
+    for line in maps_text.splitlines():
+        parts = line.split()
+        if len(parts) != 5 or 'r' not in parts[1]:      # a sixth part is a file's name, or [heap]
+            continue
+        lo, hi = (int(v, 16) for v in parts[0].split('-'))
+        pieces.append((lo, hi))
+    out, end = [], None
+    for lo, hi in reversed(pieces):     # from the top, carrying how far each run goes
+        end = hi if end is None or hi != run_start else end
+        run_start = lo
+        out.append((lo, end - lo))
+    return out[::-1]
+
+
+class MacMemory:
+    """The Mac's screen where the emulator keeps it."""
+
+    def __init__(self, fd, address, row, kind):
+        self.fd, self.address, self.row, self.kind = fd, address, row, kind
+
+    def read(self, y, count):
+        """`count` rows from row y, or None when they can't be read (the
+        emulator has gone, or put its screen somewhere else)."""
+        try:
+            data = os.pread(self.fd, count * self.row, self.address + y * self.row)
+        except OSError:
+            return None
+        return data if len(data) == count * self.row else None
+
+    def close(self):
+        try:
+            os.close(self.fd)
+        except OSError:
+            pass
+
+
+def find_mac_memory(display, pid=None, proc='/proc'):
+    """Looks in the emulator's memory for the screen its window shows.
+    Returns a MacMemory, or None: no emulator, its memory isn't ours to
+    read, the screen is too plain to recognise just now, or Mac OS is at
+    256 colours or fewer."""
+    got = display.grab()
+    pid = pid or emulator_pid(proc=proc)
+    if got is None or pid is None:
+        return None
+    row, shot = got
+    width, height = display.size
+    if width < STRETCH or height < 8:
+        return None
+    # The most colourful stretch of the window: the likeliest to be found once only
+    best = (0, 0, 0)
+    for y in range(height // 16, height, max(1, height // 40)):
+        for x in range(0, width - STRETCH + 1, STRETCH):
+            at = y * row + x * 4
+            n = len({shot[at + i:at + i + 3] for i in range(0, STRETCH * 4, 4)})
+            if n > best[0]:
+                best = (n, x, y)
+    n, x, y = best
+    if n < 4:
+        return None
+    stretch = shot[y * row + x * 4:y * row + (x + STRETCH) * 4]
+    try:
+        with open(f'{proc}/{pid}/maps') as f:
+            starts = anonymous_starts(f.read())
+        fd = os.open(f'{proc}/{pid}/mem', os.O_RDONLY)
+    except OSError:
+        return None
+    for kind, size in ((b'G', 2), (b'H', 4)):
+        need = width * height * size
+        needle = mac_pixels(kind, stretch)
+        for lo, length in starts:
+            if length < need:
+                continue
+            try:    # where that stretch would be, if the screen began here
+                there = os.pread(fd, len(needle), lo + (y * width + x) * size)
+            except OSError:
+                continue
+            if there == needle:
+                return MacMemory(fd, lo, width * size, kind)
+    os.close(fd)
+    return None
+
 
 
 class Reading:
@@ -332,16 +477,53 @@ class Reading:
         self.row = 0
         self.pointer = None     # where the page's pointer is, and was before
         self.pointer_was = None
+        self.memory = None      # a MacMemory, while the screen is read from there
+        self.strikes = 0
+
+    @property
+    def kind(self):
+        return self.memory.kind if self.memory else b'F'
+
+    def attach(self, memory):
+        """Reads from the emulator's memory from now on, or (None) from the
+        window."""
+        if self.memory is not None:
+            self.memory.close()
+        self.memory, self.strikes = memory, 0
+        self.frame = None
 
     def everything(self):
+        width, height = self.display.size
+        if self.memory is not None:
+            data = self.memory.read(0, height)
+            if data is None:
+                self.attach(None)       # gone: the window from here on, and all of it now
+            else:
+                row = self.memory.row
+                runs = changed_runs(self.frame if row == self.row else None, data, row, height)
+                self.frame, self.row = bytearray(data), row
+                return runs
         got = self.display.grab()
         if got is None:
             return None
         row, data = got
-        width, height = self.display.size
         runs = changed_runs(self.frame if row == self.row else None, data, row, height)
         self.frame, self.row = bytearray(data), row
         return runs
+
+    def memory_still_right(self):
+        """Compares a few rows of the memory with the window. Three wrong
+        in a row (one can be the Mac drawing between the two reads) and the
+        memory isn't the screen any more."""
+        height = self.display.size[1]
+        for y in (height // 5, height // 2, height * 4 // 5):
+            got = self.display.rows(y, 1)
+            mine = self.memory.read(y, 1)
+            if got is None or mine is None or mac_pixels(self.memory.kind, got[1]) != mine:
+                self.strikes += 1
+                return self.strikes < 3
+        self.strikes = 0
+        return True
 
     def _band(self, y, count):
         """Reads `count` rows from y into the frame; the runs that changed."""
@@ -390,18 +572,22 @@ def merge_runs(runs):
     return out
 
 
-def reader_main(display=None, fd_in=0, fd_out=1, clock=time.monotonic):
+def reader_main(display=None, fd_in=0, fd_out=1, clock=time.monotonic, find=None):
     """Reads the screen and takes the mouse and keys until its input closes."""
     display = display or Display()
+    find = find or find_mac_memory
     reading = Reading(display)
     rate, buf = WATCHING_FPS, b''
     looked = -10.0          # when the window was last looked for
     whole = -10.0           # when the whole screen was last read
     moved = -10.0           # when the page's pointer last moved
+    touched = -10.0         # when the page last sent the mouse or a key
     drew = False            # the emulator has drawn since the whole screen was last read
     fresh = False           # ...and since the pointer's rows were
     settle = None           # when to read everything, if it stays still
     full = True             # a page wants the whole screen
+    find_at = 0.0           # when to look for the screen in the emulator's memory
+    check_at = 0.0          # when to check it against the window
 
     def write(data):
         data = memoryview(data)
@@ -417,13 +603,13 @@ def reader_main(display=None, fd_in=0, fd_out=1, clock=time.monotonic):
     def send(runs):
         if runs:
             width, height = display.size
-            for part in frame_parts(width, height, reading.row, runs, reading.frame):
+            for part in frame_parts(width, height, reading.row, runs, reading.frame, reading.kind):
                 write(part)
 
     while True:
         now = clock()
         watch = [fd_in]
-        every = max(WHOLE_EVERY_S, 1 / rate)
+        every = 1 / rate if reading.memory is not None else max(WHOLE_EVERY_S, 1 / rate)
         if display.window is None:
             wait = max(0.0, looked + 1 - now)
         else:
@@ -432,9 +618,9 @@ def reader_main(display=None, fd_in=0, fd_out=1, clock=time.monotonic):
                 watch.append(told)
             if full:
                 wait = 0.0
-            elif drew or told is None:
+            elif drew or told is None or (reading.memory is not None and now - touched < AFTER_INPUT_S):
                 wait = max(0.0, whole + every - now)
-            elif settle is not None:
+            elif settle is not None and reading.memory is None:
                 wait = max(0.0, settle - now)
             else:
                 wait = 2.0
@@ -454,12 +640,14 @@ def reader_main(display=None, fd_in=0, fd_out=1, clock=time.monotonic):
                         full = True
                     elif words[0] == 'm':
                         reading.pointer = (int(words[1]), int(words[2]))
-                        moved = clock()
+                        moved = touched = clock()
                         display.pointer(*reading.pointer)
                     elif words[0] == 'b':
                         display.button(words[1] == '1')
+                        touched = clock()
                     elif words[0] == 'k':
                         display.key(int(words[1]), words[2] == '1')
+                        touched = clock()
                 except (IndexError, ValueError):
                     pass
         now = clock()
@@ -470,8 +658,21 @@ def reader_main(display=None, fd_in=0, fd_out=1, clock=time.monotonic):
             looked = now
             if not display.find():
                 continue
-            reading.frame, full, drew, fresh, settle = None, True, False, False, None
+            reading.attach(None)
+            full, drew, fresh, settle, find_at = True, False, False, None, now
         told = display.fileno()
+        if reading.memory is None and told is not None and now >= find_at:
+            # (Without telling when the Mac draws there's no good moment to read memory)
+            find_at = now + FIND_S
+            found = find(display)
+            if found is not None:
+                reading.attach(found)
+                full, check_at = True, clock() + CHECK_S
+        elif reading.memory is not None and not drew and now >= check_at:
+            check_at = now + CHECK_S
+            if not reading.memory_still_right():
+                reading.attach(None)
+                full, find_at = True, now + FIND_S
         if display.drew():
             drew = fresh = True
         try:
@@ -482,6 +683,14 @@ def reader_main(display=None, fd_in=0, fd_out=1, clock=time.monotonic):
             elif told is None:
                 # No telling when the Mac draws: all of it, as often as the pages want
                 if now - whole < 1 / rate:
+                    continue
+                runs = reading.everything()
+                whole = clock()
+            elif reading.memory is not None:
+                # All of it, each time the Mac draws: it costs next to nothing. And straight
+                # after the mouse or a key without waiting to be told: Mac OS has drawn the
+                # pointer in its memory a few frames before the emulator shows it in its window
+                if not (drew or now - touched < AFTER_INPUT_S) or now - whole < every:
                     continue
                 runs = reading.everything()
                 whole = clock()
@@ -578,6 +787,7 @@ class Screen:
         self.user = None                # the page using the Mac
         self.reader = None
         self.width = self.height = self.row = 0
+        self.kind = b'F'                # what the pixels are: see KINDS
         self.frame = None               # the screen as last read, a bytearray
         self.held = set()               # USB key codes the user's page has down
         self.button_down = False
@@ -635,25 +845,26 @@ class Screen:
             return data
         try:
             while True:
-                if exactly(1) != b'F':
+                kind = bytes(exactly(1))
+                if kind not in KINDS:
                     break
                 body = exactly(struct.unpack('<I', exactly(4))[0])
-                self.take(body)
+                self.take(body, kind)
         except (EOFError, OSError, ValueError, struct.error):
             pass
         with self.lock:
             if self.reader is reader:       # it died by itself: start it again when next wanted
                 self.reader = None
 
-    def take(self, body):
+    def take(self, body, kind=b'F'):
         """What the reader read: the rows that changed go into the frame, and
         every page is owed them."""
         width, height, row, n = struct.unpack_from('<4H', body, 0)
         runs = [struct.unpack_from('<2H', body, 8 + 4 * i) for i in range(n)]
         at = 8 + 4 * n
         with self.lock:
-            if (width, height, row) != (self.width, self.height, self.row) or self.frame is None:
-                self.width, self.height, self.row = width, height, row
+            if (width, height, row, kind) != (self.width, self.height, self.row, self.kind) or self.frame is None:
+                self.width, self.height, self.row, self.kind = width, height, row, kind
                 self.frame = bytearray(row * height)
             rows = set()
             for y, count in runs:
@@ -686,7 +897,7 @@ class Screen:
             # Packed as it's gathered, so the rows are never copied; the fastest
             # setting, which the Pi can keep up with
             packer = zlib.compressobj(1)
-            head = struct.pack('<BB4H', 32, 0, self.width, self.height, row, len(runs))
+            head = struct.pack('<BB4H', *KINDS[self.kind], self.width, self.height, row, len(runs))
             head += b''.join(struct.pack('<2H', y, n) for y, n in runs)
             out = [b'\x01', packer.compress(head)]
             view = memoryview(self.frame)
