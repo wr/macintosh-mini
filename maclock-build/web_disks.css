@@ -1,7 +1,8 @@
 /* SPDX-FileCopyrightText: 2026 Wells Riley */
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* The Disks window and its alerts: these rules are from the Macintosh Mini ESP32's
-   main/web_screen.css (the rest of that file is the Mac's screen). Keep them alike. */
+   main/web_screen.css (the rest of that file is the Mac's screen). Keep them alike.
+   The Pi's own: .tag.off, for a disk image that isn't one of the Mac's disks. */
 /* Alerts: a platinum window with the caution sign, Cancel and the action at the bottom right */
 #ask,.ask{width:calc(100% - 32px);max-width:360px;padding:16px;font:inherit;color:var(--ink);border:1px solid var(--edge);border-radius:10px;
   background:linear-gradient(var(--win),var(--win2));box-shadow:0 18px 50px rgba(20,20,50,.3),0 1px 3px rgba(20,20,50,.15)}
@@ -36,3 +37,4 @@
 .note{display:flex;gap:10px;align-items:center;margin:0 0 12px;padding:8px 10px;font-size:12px;border:1px solid #c6c6f1;border-radius:7px;background:var(--soft)}
 .note span{flex:1}
 @media (pointer:coarse){.note{font-size:13px}}
+.tag.off{color:var(--muted);background:#e4e4ea}

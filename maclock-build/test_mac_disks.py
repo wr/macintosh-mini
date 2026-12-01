@@ -57,15 +57,30 @@ def diskcopy(name='Install 1', size=800 * 1024):
 
 
 class FakeSystem:
+    """A Pi that has been up 100 s, with the Mac running since 10 s in."""
+
     def __init__(self):
         self.calls = []
-        self.emulator = True
+        self.started = 10.0
+        self.now = 100.0
+        self.boot = 'boot-1'
 
     def emulator_running(self):
-        return self.emulator
+        return self.started is not None
+
+    def emulator_started(self):
+        return self.started
+
+    def uptime(self):
+        self.now += 1
+        return self.now
+
+    def boot_id(self):
+        return self.boot
 
     def restart_tty1(self):
         self.calls.append('restart')
+        self.started = self.uptime()
 
     def pause_emulator(self, on):
         self.calls.append(('pause', on))
@@ -158,7 +173,7 @@ class Listing(Base):
         j = self.d.listing()
         self.assertEqual(j['disks'], [{'file': 'macos-8.1-basilisk-ii-2026.10.1.hda', 'name': 'Macintosh HD',
                                        'size': 64 * 512 + MB, 'boots': True, 'ours': True, 'startup': True,
-                                       'marked': False}])
+                                       'mounted': True, 'pending': False, 'marked': False}])
         self.assertEqual(j['free'], 8 * 1024 * MB - md.SPARE)
         self.assertTrue(j['mac'])
         self.assertEqual(j['job']['state'], 'idle')
@@ -225,6 +240,7 @@ class Adding(Base):
         self.assertEqual(self.upload('games.zip', z.getvalue()), {'file': 'Games.hda'})
         self.assertEqual(sorted(p.name for p in self.home.iterdir() if not p.name.startswith('.')),
                          ['Games.hda', 'macos-8.1-basilisk-ii-2026.10.1.hda'])
+        self.assertEqual(self.files(), ['macos-8.1-basilisk-ii-2026.10.1.hda', 'Games.hda'])
 
     def test_a_zip_without_a_disk(self):
         z = io.BytesIO()
@@ -312,57 +328,123 @@ class Changing(Base):
         super().setUp()
         self.put('System 7.hda', partitioned('System 7', True))
         self.put('Games.dsk', hfs('Games', False))
+        self.put('Spare.img', hfs('Spare', False))      # in the home folder, not one of the Mac's
+        self.put('notes.txt', b'not a disk')
         self.add_line(f'{self.home}/System 7.hda')
         self.add_line('Games.dsk')
+        self.OURS = 'macos-8.1-basilisk-ii-2026.10.1.hda'
+
+    def disk(self, file):
+        return next(d for d in self.d.listing()['disks'] if d['file'] == file)
+
+    def lines(self):
+        return [os.path.basename(p) for p in md.disk_lines(self.prefs.read_text())]
+
+    def test_other_images_in_the_home_folder_show_unmounted(self):
+        self.assertEqual([(d['file'], d['mounted']) for d in self.d.listing()['disks']],
+                         [(self.OURS, True), ('System 7.hda', True), ('Games.dsk', True), ('Spare.img', False)])
+
+    def test_mount_waits_for_a_restart(self):
+        self.d.mount('Spare.img', True)
+        self.assertEqual(self.lines()[-1], 'Spare.img')
+        d = self.disk('Spare.img')
+        self.assertEqual((d['mounted'], d['pending']), (True, True))
+        self.d.restart()
+        self.assertEqual((self.disk('Spare.img')['mounted'], self.disk('Spare.img')['pending']), (True, False))
+
+    def test_unmount_keeps_the_file(self):
+        self.d.mount('Games.dsk', False)
+        self.assertEqual(self.lines(), [self.OURS, 'System 7.hda'])
+        d = self.disk('Games.dsk')
+        self.assertEqual((d['mounted'], d['pending']), (False, True))
+        self.assertTrue((self.home / 'Games.dsk').exists())
+
+    def test_a_restart_from_the_button_applies_changes_too(self):
+        self.d.mount('Games.dsk', False)
+        self.sys.started = self.sys.uptime()    # the Mac restarted some other way
+        self.assertFalse(self.disk('Games.dsk')['pending'])
+
+    def test_nothing_waits_while_the_mac_is_off(self):
+        self.sys.started = None
+        self.d.mount('Spare.img', True)
+        self.assertFalse(self.disk('Spare.img')['pending'])
+
+    def test_the_last_disk_that_starts_up_stays_mounted(self):
+        self.d.mount('System 7.hda', False)
+        with self.assertRaises(md.DiskError) as e:
+            self.d.mount(self.OURS, False)
+        self.assertIn('only disk', str(e.exception))
+        with self.assertRaises(md.DiskError):
+            self.d.mark(self.OURS, True)
 
     def test_start_up_from_another_disk(self):
         self.d.restart('System 7.hda')
-        self.assertEqual(md.disk_lines(self.prefs.read_text()),
-                         [f'{self.home}/System 7.hda', f'{self.home}/macos-8.1-basilisk-ii-2026.10.1.hda',
-                          'Games.dsk'])
+        self.assertEqual(self.lines(), ['System 7.hda', self.OURS, 'Games.dsk'])
         self.assertEqual(self.sys.calls, ['restart'])
-        self.assertTrue(self.d.listing()['disks'][0]['startup'])
+        self.assertTrue(self.disk('System 7.hda')['startup'])
 
-    def test_not_from_a_disk_without_a_system_folder(self):
-        with self.assertRaises(md.DiskError):
-            self.d.restart('Games.dsk')
-        with self.assertRaises(md.DiskError):
-            self.d.restart('nonsense.dsk')
+    def test_not_from_a_disk_that_cant_start_up_the_mac(self):
+        for file in ('Games.dsk', 'Spare.img', 'nonsense.dsk'):
+            with self.assertRaises(md.DiskError):
+                self.d.restart(file)
         self.assertEqual(self.sys.calls, [])
 
-    def test_delete_waits_for_the_restart(self):
+    def test_delete_of_a_disk_the_mac_has_open_waits_for_the_restart(self):
         self.d.mark('Games.dsk', True)
+        self.assertEqual(self.lines(), [self.OURS, 'System 7.hda'])     # off the Mac's list at once
         self.assertTrue((self.home / 'Games.dsk').exists())
-        self.assertTrue(self.d.listing()['disks'][2]['marked'])
+        d = self.disk('Games.dsk')
+        self.assertEqual((d['mounted'], d['marked']), (False, True))
         self.d.restart()
         self.assertFalse((self.home / 'Games.dsk').exists())
-        self.assertEqual(self.files(), ['macos-8.1-basilisk-ii-2026.10.1.hda', 'System 7.hda'])
-        self.assertEqual(len(md.disk_lines(self.prefs.read_text())), 2)
-        self.assertEqual(self.d.marks(), {})
+        self.assertEqual([d['file'] for d in self.d.listing()['disks']], [self.OURS, 'System 7.hda', 'Spare.img'])
 
-    def test_undo_delete(self):
+    def test_delete_goes_through_however_the_mac_restarts(self):
         self.d.mark('Games.dsk', True)
-        self.d.mark('Games.dsk', False)
+        self.sys.started = self.sys.uptime()
+        self.d.listing()
+        self.assertFalse((self.home / 'Games.dsk').exists())
+
+    def test_delete_goes_through_when_the_pi_restarts(self):
+        self.d.mark('Games.dsk', True)
+        self.sys.boot, self.sys.started, self.sys.now = 'boot-2', 5.0, 6.0
+        self.d.settle()
+        self.assertFalse((self.home / 'Games.dsk').exists())
+
+    def test_delete_of_a_disk_the_mac_doesnt_have_goes_at_once(self):
+        self.d.mark('Spare.img', True)
+        self.assertFalse((self.home / 'Spare.img').exists())
+
+    def test_undo_delete_puts_the_disk_back_where_it_was(self):
+        self.d.mark('System 7.hda', True)
+        self.d.mark('System 7.hda', False)
+        self.assertEqual(self.lines(), [self.OURS, 'System 7.hda', 'Games.dsk'])
+        d = self.disk('System 7.hda')
+        self.assertEqual((d['mounted'], d['marked'], d['pending']), (True, False, False))
         self.d.restart()
-        self.assertTrue((self.home / 'Games.dsk').exists())
+        self.assertTrue((self.home / 'System 7.hda').exists())
 
     def test_a_different_disk_under_a_marked_name_stays(self):
         self.d.mark('Games.dsk', True)
         self.put('Games.dsk', hfs('Games', False, 2 * MB))
-        self.assertFalse(self.d.listing()['disks'][2]['marked'])
-        self.d.delete_marked()
+        self.assertFalse(self.disk('Games.dsk')['marked'])
+        self.d.restart()
         self.assertTrue((self.home / 'Games.dsk').exists())
 
-    def test_the_last_disk_that_starts_up_cant_go(self):
-        self.d.mark('System 7.hda', True)
-        with self.assertRaises(md.DiskError) as e:
-            self.d.mark('macos-8.1-basilisk-ii-2026.10.1.hda', True)
-        self.assertIn('only disk', str(e.exception))
-
-    def test_cant_start_from_a_disk_marked_to_delete(self):
-        self.d.mark('System 7.hda', True)
+    def test_a_marked_disk_cant_be_mounted_until_undone(self):
+        self.d.mark('Games.dsk', True)
         with self.assertRaises(md.DiskError):
-            self.d.restart('System 7.hda')
+            self.d.mount('Games.dsk', True)
+
+    def test_an_upload_waits_for_a_restart(self):
+        self.upload('New.dsk', hfs('New', False))
+        self.assertEqual((self.disk('New.dsk')['mounted'], self.disk('New.dsk')['pending']), (True, True))
+
+    def test_a_copy_of_a_disk_the_mac_doesnt_have_needs_no_pause(self):
+        _, f = self.d.copy_open('Spare.img')
+        b''.join(self.d.copy_blocks(f))
+        self.d.copy_close(f, True)
+        self.assertEqual(self.sys.calls, [])
 
     def test_copy_pauses_the_mac_and_sends_the_disk_gzipped(self):
         name, f = self.d.copy_open('Games.dsk')
@@ -385,11 +467,11 @@ class Changing(Base):
         self.assertEqual(self.d.listing()['job']['state'], 'failed')
         self.d.restart()
 
-    def test_a_broken_marks_file_is_no_marks(self):
-        Path(self.d.marks_file).write_text('[1, 2')
-        self.assertEqual(self.d.marks(), {})
-        Path(self.d.marks_file).write_text(json.dumps({'Games.dsk': 'big'}))
-        self.assertEqual(self.d.marks(), {})
+    def test_a_broken_state_file_is_nothing_waiting(self):
+        for text in ('[1, 2', '{"delete": {"Games.dsk": "big"}, "changed": {}}', '{"delete": []}'):
+            Path(self.d.marks_file).write_text(text)
+            self.assertFalse(self.disk('Games.dsk')['marked'])
+        self.assertTrue((self.home / 'Games.dsk').exists())
 
 
 if __name__ == '__main__':
