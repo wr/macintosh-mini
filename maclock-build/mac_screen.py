@@ -1,0 +1,652 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Wells Riley
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# ####################################
+# mac_screen.py
+#
+# The Mac's screen on the Mini's web page, and the mouse and keys that come
+# back from it. The Macintosh Mini ESP32's main/web_screen.c, for the Pi: the
+# page (web_screen.js) and what's said over its WebSocket are the same.
+#
+# The ESP32 reads the emulator's screen memory. Here the emulator is a
+# program drawing in a window, so the screen is read from that window
+# (XGetImage) and the mouse and keys are sent to it (the XTEST extension),
+# with the libraries the emulator already needs: nothing is installed for
+# this. Only the Mac's owner may talk to the display, so that half is a
+# small program of its own, the reader, which mac-setup (root) runs as the
+# owner while a page is open:
+#
+#   python3 mac_screen.py reader
+#
+#   to it, a line each:   rate N        read N times a second
+#                         full          send the whole screen next
+#                         m X Y         pointer to (X, Y)
+#                         b 1 | b 0     button down, up
+#                         k CODE 1 | 0  key down, up (an X key code)
+#   from it:              'F', length (u32), then u16 width, height, bytes a
+#                         row, runs; runs x (u16 first row, u16 rows); the
+#                         rows' pixels, 4 bytes each (blue, green, red, -).
+#                         Little-endian. Only the rows that changed.
+#
+# Reading costs about 45 ms a time on a Pi Zero 2 W, nearly all of it the
+# display server's: a quarter of one core at 5 a second, half of one at 15,
+# and nothing at all while no page is open.
+#
+# The page opens a WebSocket at /screen.
+# To the page:
+#   binary  0x01, then zlib data: u8 bits per pixel (32), u8 flags (0), u16
+#           width, u16 height, u16 bytes per row, u16 runs, runs x (u16 first
+#           row, u16 rows), then the rows' pixels, run after run.
+#   text    "using" (this page has the Mac), "watching", "taken" (another
+#           page took it), "." (nothing new for 2 s), "restart now" (what
+#           Restart does here: the Mac restarts at once)
+# From the page (text):
+#   use                take the Mac
+#   m X Y              pointer to (X, Y)
+#   b 1 | b 0          button down, up
+#   k USAGE 1 | 0      key down, up: USB key code, modifiers 0xe0-0xe7
+#   c N                type the character with ASCII code N (phones)
+#   p TEXT             text for the Mac's clipboard: not on the Pi yet, so the
+#                      Command-V that follows pastes what the Mac had
+#   r                  let go of every key and the button
+#   restart            restart the Mac, as the Mini's left button does
+#
+# Any number of pages can watch (up to MAX_PAGES); one at a time uses the
+# Mac. A page that's only watching gets a few frames a second, the one using
+# it up to 15. A slow page gets fewer, bigger updates, never a backlog.
+# ####################################
+
+import base64
+import hashlib
+import os
+import select
+import struct
+import sys
+import threading
+import time
+import zlib
+
+MAX_PAGES = 4
+USING_FPS = 15
+WATCHING_FPS = 4
+QUIET_S = 2             # say "." when nothing has been sent for this long
+WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
+MOST_TEXT = 128 * 1024  # of one message from a page
+
+# USB key codes (what the page sends) as Linux key codes; the display
+# server's are these + 8. Letters first, then the rest of a US keyboard.
+LINUX_KEY = dict(zip(range(4, 30), (30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25,
+                                    16, 19, 31, 20, 22, 47, 17, 45, 21, 44)))
+LINUX_KEY.update(zip(range(30, 39), range(2, 11)))                      # 1-9
+LINUX_KEY.update(zip(range(58, 68), range(59, 69)))                     # F1-F10
+LINUX_KEY.update(zip(range(89, 98), (79, 80, 81, 75, 76, 77, 71, 72, 73)))   # keypad 1-9
+LINUX_KEY.update({
+    39: 11, 40: 28, 41: 1, 42: 14, 43: 15, 44: 57, 45: 12, 46: 13, 47: 26, 48: 27, 49: 43, 50: 43,
+    51: 39, 52: 40, 53: 41, 54: 51, 55: 52, 56: 53, 57: 58, 68: 87, 69: 88, 70: 99, 71: 70, 72: 119,
+    73: 110, 74: 102, 75: 104, 76: 111, 77: 107, 78: 109, 79: 106, 80: 105, 81: 108, 82: 103,
+    83: 69, 84: 98, 85: 55, 86: 74, 87: 78, 88: 96, 98: 82, 99: 83, 100: 86, 103: 117,
+    224: 29, 225: 42, 228: 97, 229: 54,     # Control, Shift
+    # The emulators take the PC's Alt for Command and its Windows key for Option
+    227: 56, 231: 100, 226: 125, 230: 126,
+})
+SHIFT = 225
+
+# What to press for an ASCII character: (USB key code, with Shift)
+ASCII_KEY = {}
+for _i, _c in enumerate('abcdefghijklmnopqrstuvwxyz'):
+    ASCII_KEY[_c] = (4 + _i, False)
+    ASCII_KEY[_c.upper()] = (4 + _i, True)
+for _c, _s, _u in zip('1234567890', '!@#$%^&*()', list(range(30, 39)) + [39]):
+    ASCII_KEY[_c], ASCII_KEY[_s] = (_u, False), (_u, True)
+for _c, _s, _u in zip("-=[]\\;'`,./", '_+{}|:"~<>?', (45, 46, 47, 48, 49, 51, 52, 53, 54, 55, 56)):
+    ASCII_KEY[_c], ASCII_KEY[_s] = (_u, False), (_u, True)
+ASCII_KEY.update({' ': (44, False), '\n': (40, False), '\r': (40, False), '\t': (43, False)})
+
+
+# --- the reader: runs as the Mac's owner -----------------------------------------
+
+def _xlib():
+    import ctypes as C
+    import ctypes.util
+
+    class XImage(C.Structure):
+        _fields_ = [('width', C.c_int), ('height', C.c_int), ('xoffset', C.c_int), ('format', C.c_int),
+                    ('data', C.c_void_p), ('byte_order', C.c_int), ('bitmap_unit', C.c_int),
+                    ('bitmap_bit_order', C.c_int), ('bitmap_pad', C.c_int), ('depth', C.c_int),
+                    ('bytes_per_line', C.c_int), ('bits_per_pixel', C.c_int), ('red_mask', C.c_ulong),
+                    ('green_mask', C.c_ulong), ('blue_mask', C.c_ulong), ('obdata', C.c_void_p),
+                    ('create_image', C.c_void_p), ('destroy_image', C.c_void_p)]
+
+    class Attributes(C.Structure):
+        _fields_ = [('x', C.c_int), ('y', C.c_int), ('width', C.c_int), ('height', C.c_int),
+                    ('rest', C.c_char * 256)]
+
+    X = C.CDLL(ctypes.util.find_library('X11') or 'libX11.so.6')
+    T = C.CDLL(ctypes.util.find_library('Xtst') or 'libXtst.so.6')
+    X.XOpenDisplay.restype = C.c_void_p
+    X.XDefaultRootWindow.restype = C.c_ulong
+    X.XDefaultRootWindow.argtypes = [C.c_void_p]
+    X.XGetImage.restype = C.POINTER(XImage)
+    X.XGetImage.argtypes = [C.c_void_p, C.c_ulong, C.c_int, C.c_int, C.c_uint, C.c_uint, C.c_ulong, C.c_int]
+    X.XQueryTree.argtypes = [C.c_void_p, C.c_ulong, C.POINTER(C.c_ulong), C.POINTER(C.c_ulong),
+                             C.POINTER(C.POINTER(C.c_ulong)), C.POINTER(C.c_uint)]
+    X.XFetchName.argtypes = [C.c_void_p, C.c_ulong, C.POINTER(C.c_char_p)]
+    X.XGetWindowAttributes.argtypes = [C.c_void_p, C.c_ulong, C.POINTER(Attributes)]
+    X.XFree.argtypes = [C.c_void_p]
+    X.XFlush.argtypes = [C.c_void_p]
+    X.XCloseDisplay.argtypes = [C.c_void_p]
+    T.XTestFakeMotionEvent.argtypes = [C.c_void_p, C.c_int, C.c_int, C.c_int, C.c_ulong]
+    T.XTestFakeButtonEvent.argtypes = [C.c_void_p, C.c_uint, C.c_int, C.c_ulong]
+    T.XTestFakeKeyEvent.argtypes = [C.c_void_p, C.c_uint, C.c_int, C.c_ulong]
+    # A window that has gone (the Mac restarting) is an error to answer, not to die of
+    handler = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p)(lambda display, error: 0)
+    X.XSetErrorHandler(handler)
+    X.keep = handler
+    return C, X, T, XImage, Attributes
+
+
+class Display:
+    """The emulator's window on the owner's display: its pixels, and the
+    mouse and keys sent to it."""
+
+    NAMES = (b'Basilisk', b'SheepShaver')
+
+    def __init__(self):
+        self.C, self.X, self.T, self.XImage, self.Attributes = _xlib()
+        self.d = None
+        self.window = None
+        self.size = (0, 0)
+
+    def find(self):
+        """Looks for the emulator's window. True when there's one."""
+        C, X = self.C, self.X
+        if self.d is None:
+            d = X.XOpenDisplay(None)
+            if not d:
+                return False
+            self.d = C.c_void_p(d)
+        root, parent, kids, n = C.c_ulong(), C.c_ulong(), C.POINTER(C.c_ulong)(), C.c_uint()
+        self.window = None
+        if not X.XQueryTree(self.d, X.XDefaultRootWindow(self.d), C.byref(root), C.byref(parent),
+                            C.byref(kids), C.byref(n)):
+            return False
+        for i in range(n.value):
+            name = C.c_char_p()
+            X.XFetchName(self.d, kids[i], C.byref(name))
+            if name.value and any(known in name.value for known in self.NAMES):
+                a = self.Attributes()
+                if X.XGetWindowAttributes(self.d, kids[i], C.byref(a)) and a.width and a.height:
+                    self.window, self.size = kids[i], (a.width, a.height)
+        if n.value:
+            X.XFree(kids)
+        return self.window is not None
+
+    def grab(self):
+        """(bytes a row, the window's pixels), or None when it has gone."""
+        C, X = self.C, self.X
+        if self.window is None:
+            return None
+        img = X.XGetImage(self.d, self.window, 0, 0, self.size[0], self.size[1], C.c_ulong(-1).value, 2)
+        if not img:
+            self.window = None
+            return None
+        i = img.contents
+        ok = i.bits_per_pixel == 32
+        data = C.string_at(i.data, i.bytes_per_line * i.height) if ok else None
+        row = i.bytes_per_line
+        C.CFUNCTYPE(C.c_int, C.POINTER(self.XImage))(i.destroy_image)(img)
+        return (row, data) if ok else None
+
+    def pointer(self, x, y):
+        if self.d:
+            self.T.XTestFakeMotionEvent(self.d, 0, x, y, 0)
+            self.X.XFlush(self.d)
+
+    def button(self, down):
+        if self.d:
+            self.T.XTestFakeButtonEvent(self.d, 1, 1 if down else 0, 0)
+            self.X.XFlush(self.d)
+
+    def key(self, code, down):
+        if self.d:
+            self.T.XTestFakeKeyEvent(self.d, code, 1 if down else 0, 0)
+            self.X.XFlush(self.d)
+
+
+def changed_runs(old, new, row, height):
+    """[(first row, rows)] of the rows that differ. old None: all of them."""
+    if old is None or len(old) != len(new):
+        return [(0, height)]
+    if old == new:
+        return []
+    runs, start = [], None
+    for y in range(height):
+        if old[y * row:(y + 1) * row] != new[y * row:(y + 1) * row]:
+            if start is None:
+                start = y
+        elif start is not None:
+            runs.append((start, y - start))
+            start = None
+    if start is not None:
+        runs.append((start, height - start))
+    return runs
+
+
+def frame_message(width, height, row, runs, data):
+    """What the reader writes for one read: the rows in `runs` out of `data`."""
+    body = struct.pack('<4H', width, height, row, len(runs))
+    body += b''.join(struct.pack('<2H', y, n) for y, n in runs)
+    body += b''.join(data[y * row:(y + n) * row] for y, n in runs)
+    return b'F' + struct.pack('<I', len(body)) + body
+
+
+def reader_main(display=None, fd_in=0, fd_out=1, clock=time.monotonic):
+    """Reads the screen and takes the mouse and keys until its input closes."""
+    display = display or Display()
+    rate, prev, buf, due, looked = WATCHING_FPS, None, b'', 0.0, -10.0
+
+    def write(data):
+        while data:
+            data = data[os.write(fd_out, data):]
+
+    while True:
+        now = clock()
+        ready, _, _ = select.select([fd_in], [], [], max(0.0, due - now))
+        if ready:
+            more = os.read(fd_in, 4096)
+            if not more:
+                return
+            buf += more
+            while b'\n' in buf:
+                line, buf = buf.split(b'\n', 1)
+                words = line.decode('ascii', 'replace').split()
+                try:
+                    if words[0] == 'rate':
+                        rate = max(1, min(30, int(words[1])))
+                    elif words[0] == 'full':
+                        prev = None
+                    elif words[0] == 'm':
+                        display.pointer(int(words[1]), int(words[2]))
+                    elif words[0] == 'b':
+                        display.button(words[1] == '1')
+                    elif words[0] == 'k':
+                        display.key(int(words[1]), words[2] == '1')
+                except (IndexError, ValueError):
+                    pass
+            continue
+        due = clock() + 1 / rate
+        if display.window is None:
+            # No window: the Mac is starting, or off. Look once a second
+            if now - looked < 1:
+                continue
+            looked = now
+            if not display.find():
+                continue
+            prev = None
+        got = display.grab()
+        if got is None:
+            continue
+        row, data = got
+        width, height = display.size
+        runs = changed_runs(prev, data, row, height)
+        if runs:
+            try:
+                write(frame_message(width, height, row, runs, data))
+            except OSError:
+                return
+        prev = data
+
+
+# --- WebSocket, as much of it as the page needs -------------------------------------
+
+def ws_accept(key):
+    return base64.b64encode(hashlib.sha1((key + WS_GUID).encode()).digest()).decode()
+
+
+def ws_frame(payload, binary=False, opcode=None):
+    """One whole message as a frame from the server (never masked)."""
+    op = opcode if opcode is not None else (2 if binary else 1)
+    n = len(payload)
+    if n < 126:
+        head = bytes([0x80 | op, n])
+    elif n < 65536:
+        head = bytes([0x80 | op, 126]) + struct.pack('>H', n)
+    else:
+        head = bytes([0x80 | op, 127]) + struct.pack('>Q', n)
+    return head + payload
+
+
+class WsClosed(Exception):
+    pass
+
+
+def ws_read(recv):
+    """(opcode, payload) of the next frame; recv(n) returns exactly n bytes.
+    Raises WsClosed for anything a page wouldn't send."""
+    b0, b1 = recv(2)
+    n = b1 & 0x7F
+    if n == 126:
+        n = struct.unpack('>H', recv(2))[0]
+    elif n == 127:
+        n = struct.unpack('>Q', recv(8))[0]
+    if not b1 & 0x80 or not b0 & 0x80 or n > MOST_TEXT:    # unmasked, in pieces, or huge
+        raise WsClosed()
+    mask = recv(4)
+    data = recv(n)
+    return b0 & 0x0F, bytes(c ^ mask[i & 3] for i, c in enumerate(data))
+
+
+# --- the pages ------------------------------------------------------------------
+
+class Page:
+    """One browser page showing the screen."""
+
+    def __init__(self, send):
+        self.send = send                # bytes -> None; raises OSError when the page has gone
+        self.lock = threading.Lock()    # one frame on the wire at a time
+        self.wake = threading.Condition()
+        self.dirty = set()              # rows it hasn't been sent
+        self.texts = []                 # things to say to it
+        self.sent_at = 0.0
+        self.gone = False
+
+
+class Screen:
+    """The Mac's screen for every page that has it open. `start_reader()`
+    returns the reader's process (stdin and stdout pipes) or None, and
+    `restart()` restarts the Mac; mac_setup gives both."""
+
+    def __init__(self, start_reader, restart, clock=time.monotonic):
+        self.start_reader = start_reader
+        self.restart = restart
+        self.clock = clock
+        self.lock = threading.RLock()
+        self.pages = []
+        self.user = None                # the page using the Mac
+        self.reader = None
+        self.width = self.height = self.row = 0
+        self.frame = None               # the screen as last read, a bytearray
+        self.held = set()               # USB key codes the user's page has down
+        self.button_down = False
+
+    # --- to the reader -------------------------------------------------------
+    def _tell(self, line):
+        reader = self.reader
+        if reader is None:
+            return
+        try:
+            reader.stdin.write(line.encode() + b'\n')
+            reader.stdin.flush()
+        except (OSError, ValueError):
+            pass
+
+    def _rate(self):
+        self._tell(f'rate {USING_FPS if self.user else WATCHING_FPS}')
+
+    def _start(self):
+        """Runs the reader, and a thread taking what it reads."""
+        reader = self.start_reader()
+        if reader is None:
+            return
+        self.reader = reader
+        self.frame = None
+        self._rate()
+        threading.Thread(target=self._read, args=(reader,), daemon=True).start()
+
+    def _stop(self):
+        reader, self.reader = self.reader, None
+        if reader is not None:
+            try:
+                reader.stdin.close()
+            except OSError:
+                pass
+            try:
+                reader.terminate()
+            except OSError:
+                pass
+
+    def _read(self, reader):
+        def exactly(n):
+            data = b''
+            while len(data) < n:
+                more = reader.stdout.read(n - len(data))
+                if not more:
+                    raise EOFError
+                data += more
+            return data
+        try:
+            while True:
+                if exactly(1) != b'F':
+                    break
+                body = exactly(struct.unpack('<I', exactly(4))[0])
+                self.take(body)
+        except (EOFError, OSError, ValueError, struct.error):
+            pass
+        with self.lock:
+            if self.reader is reader:       # it died by itself: start it again when next wanted
+                self.reader = None
+
+    def take(self, body):
+        """What the reader read: the rows that changed go into the frame, and
+        every page is owed them."""
+        width, height, row, n = struct.unpack_from('<4H', body, 0)
+        runs = [struct.unpack_from('<2H', body, 8 + 4 * i) for i in range(n)]
+        at = 8 + 4 * n
+        with self.lock:
+            if (width, height, row) != (self.width, self.height, self.row) or self.frame is None:
+                self.width, self.height, self.row = width, height, row
+                self.frame = bytearray(row * height)
+            rows = set()
+            for y, count in runs:
+                if y + count > height:
+                    return
+                self.frame[y * row:(y + count) * row] = body[at:at + count * row]
+                at += count * row
+                rows.update(range(y, y + count))
+            pages = list(self.pages)
+        for page in pages:
+            with page.wake:
+                page.dirty |= rows
+                page.wake.notify()
+
+    # --- to a page -----------------------------------------------------------
+    def message(self, rows):
+        """The screen's rows `rows` as the page takes them, or None when
+        there's no screen yet."""
+        with self.lock:
+            if self.frame is None:
+                return None
+            row = self.row
+            ordered = sorted(y for y in rows if y < self.height)
+            runs = []
+            for y in ordered:
+                if runs and runs[-1][0] + runs[-1][1] == y:
+                    runs[-1][1] += 1
+                else:
+                    runs.append([y, 1])
+            body = struct.pack('<BB4H', 32, 0, self.width, self.height, row, len(runs))
+            body += b''.join(struct.pack('<2H', y, n) for y, n in runs)
+            body += b''.join(bytes(self.frame[y * row:(y + n) * row]) for y, n in runs)
+        return b'\x01' + zlib.compress(body, 1)
+
+    def say(self, page, text):
+        with page.wake:
+            page.texts.append(text)
+            page.wake.notify()
+
+    def _send_loop(self, page):
+        """Sends a page what it's owed, no faster than its share."""
+        try:
+            while not page.gone:
+                with page.wake:
+                    every = 1 / (USING_FPS if page is self.user else WATCHING_FPS)
+                    wait = QUIET_S
+                    if page.dirty:
+                        wait = max(0.0, page.sent_at + every - self.clock())
+                    if not page.texts and (wait > 0 or not page.dirty):
+                        page.wake.wait(wait)
+                    texts, page.texts = page.texts, []
+                    rows = set()
+                    if page.dirty and self.clock() - page.sent_at >= every:
+                        rows, page.dirty = page.dirty, set()
+                for text in texts:
+                    page.send(ws_frame(text.encode()))
+                    page.sent_at = self.clock()
+                if rows:
+                    message = self.message(rows)
+                    if message:
+                        page.send(ws_frame(message, binary=True))
+                        page.sent_at = self.clock()
+                elif not texts and self.clock() - page.sent_at >= QUIET_S:
+                    page.send(ws_frame(b'.'))
+                    page.sent_at = self.clock()
+        except OSError:
+            pass
+        page.gone = True
+
+    # --- pages coming and going ------------------------------------------------
+    def open(self, send):
+        """A page opened the screen. Returns it, or None when there are too
+        many."""
+        page = Page(send)
+        with self.lock:
+            if len(self.pages) >= MAX_PAGES:
+                return None
+            self.pages.append(page)
+            if self.reader is None:
+                self._start()
+            if self.height:
+                page.dirty = set(range(self.height))
+        self.say(page, 'watching')
+        self.say(page, 'restart now')
+        threading.Thread(target=self._send_loop, args=(page,), daemon=True).start()
+        return page
+
+    def close(self, page):
+        with self.lock:
+            page.gone = True
+            if page in self.pages:
+                self.pages.remove(page)
+            if self.user is page:
+                self.let_go()
+                self.user = None
+                self._rate()
+            if not self.pages:
+                self._stop()
+        with page.wake:
+            page.wake.notify()
+
+    # --- what a page asks for --------------------------------------------------
+    def let_go(self):
+        """Every key and the button up: a page that goes away mustn't leave
+        the Mac with Command held."""
+        for usage in sorted(self.held):
+            self._key(usage, False)
+        if self.button_down:
+            self.button_down = False
+            self._tell('b 0')
+
+    def _key(self, usage, down):
+        code = LINUX_KEY.get(usage)
+        if code is None or down == (usage in self.held):
+            return      # no such key, or a key that's already where it's asked to be
+        (self.held.add if down else self.held.discard)(usage)
+        self._tell(f'k {code + 8} {1 if down else 0}')
+
+    def command(self, page, text):
+        """One line from a page."""
+        words = text.split(' ')
+        with self.lock:
+            if text == 'use':
+                if self.user is not page:
+                    if self.user is not None:
+                        self.let_go()
+                        self.say(self.user, 'taken')
+                    self.user = page
+                    self._rate()
+                self.say(page, 'using')
+                with page.wake:
+                    page.wake.notify()
+                return
+            if page is not self.user:
+                return
+            try:
+                if words[0] == 'm':
+                    x, y = int(words[1]), int(words[2])
+                    if 0 <= x < max(1, self.width) and 0 <= y < max(1, self.height):
+                        self._tell(f'm {x} {y}')
+                elif words[0] == 'b':
+                    self.button_down = words[1] == '1'
+                    self._tell(f'b {1 if self.button_down else 0}')
+                elif words[0] == 'k':
+                    self._key(int(words[1]), words[2] == '1')
+                elif words[0] == 'c':
+                    usage, shift = ASCII_KEY[chr(int(words[1]))]
+                    add_shift = shift and SHIFT not in self.held
+                    if add_shift:
+                        self._key(SHIFT, True)
+                    self._key(usage, True)
+                    self._key(usage, False)
+                    if add_shift:
+                        self._key(SHIFT, False)
+                elif words[0] == 'r':
+                    self.let_go()
+                elif text == 'restart':
+                    self.let_go()
+                    self.restart()
+            except (IndexError, ValueError, KeyError):
+                pass
+
+
+def serve_page(screen, connection, key):
+    """Speaks WebSocket on a connection whose request asked for /screen,
+    until the page goes. The handler has checked who's asking."""
+    lock = threading.Lock()
+
+    def send(data):
+        with lock:
+            connection.sendall(data)
+
+    send(('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
+          f'Sec-WebSocket-Accept: {ws_accept(key)}\r\n\r\n').encode())
+    connection.settimeout(30)       # a page that stops reading doesn't hold a frame for ever
+    page = screen.open(send)
+    if page is None:
+        send(ws_frame(struct.pack('>H', 1013), opcode=8))   # try again later
+        return
+
+    def recv(n):
+        data = b''
+        while len(data) < n:
+            try:
+                more = connection.recv(n - len(data))
+            except TimeoutError:
+                if page.gone:
+                    raise WsClosed()
+                continue        # a page with nothing to say
+            if not more:
+                raise WsClosed()
+            data += more
+        return data
+
+    try:
+        while not page.gone:
+            op, payload = ws_read(recv)
+            if op == 1:
+                screen.command(page, payload.decode('utf-8', 'replace'))
+            elif op == 9:
+                send(ws_frame(payload, opcode=10))
+            elif op == 8:
+                break
+    except (WsClosed, OSError):
+        pass
+    finally:
+        screen.close(page)
+
+
+if __name__ == '__main__':
+    if sys.argv[1:] == ['reader']:
+        reader_main()
+    else:
+        sys.exit('usage: mac_screen.py reader')

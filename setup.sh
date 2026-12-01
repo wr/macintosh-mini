@@ -2316,7 +2316,8 @@ if [[ $INSTALL_SHEEPSHAVER -eq 1 || $INSTALL_BASILISK -eq 1 ]]; then
     fi
     sudo install -d /usr/local/lib/mac-setup || return $?
     for f in mac_setup.py mac_setup_rom.py mac_setup_web.py mac_setup_screen.py mac_settings.py \
-             mac_disks.py web_style.css web_settings.js web_disks.css web_disks.js; do
+             mac_disks.py mac_screen.py web_style.css web_settings.js web_disks.css web_disks.js \
+             web_screen.css web_screen.js; do
       curl -fL --retry 3 -o "/tmp/$f" "$REPO_RAW/maclock-build/$f" || return $?
       sudo install -m644 "/tmp/$f" "/usr/local/lib/mac-setup/$f" || return $?
     done
