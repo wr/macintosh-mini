@@ -21,8 +21,9 @@
 # This only reads. The gauge's settings are mini_board.py's business, and its
 # MODE register (EnSleep) is never written by anything.
 #
-# Only a rev 2027.01 board has a gauge. mini-battery.service doesn't start
-# this on any other, and run by hand there it says so and stops.
+# Only a rev 2027.01 board has a gauge. The installer switches
+# mini-battery.service on for that board alone; started on any other, by
+# mistake or by hand, this says so and stops.
 #
 # Not tried on a 2027.01 board yet: none had been built when this was written.
 #

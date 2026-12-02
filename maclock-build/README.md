@@ -191,8 +191,9 @@ for f in mini-board.service mini-battery.service; do
   sudo install -m644 "$f" "/etc/systemd/system/$f"
 done
 sudo systemctl daemon-reload
+sudo systemctl stop brightness-control button-handler    # they hold the pins the input chip's bus needs
 sudo systemctl enable --now mini-board mini-battery
-sudo systemctl restart brightness-control button-handler
+sudo systemctl start brightness-control button-handler
 ```
 
 ### Night dimming (optional)

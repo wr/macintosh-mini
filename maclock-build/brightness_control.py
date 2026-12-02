@@ -293,6 +293,8 @@ def set_backlight(dial):
 class PinDial:
     """On the Pi's own pins (boards before rev 2027.01): read every tick."""
 
+    lost = False
+
     def __init__(self, lg, handle, clk=CLK_PIN, dt=DT_PIN):
         self.lg, self.h, self.clk, self.dt = lg, handle, clk, dt
         lg.gpio_claim_input(handle, clk, lg.SET_PULL_UP)
@@ -310,10 +312,21 @@ class PinDial:
 
 
 class ChipDial:
-    """On the rev 2027.01 board's input chip: read only while it moves."""
+    """On the rev 2027.01 board's input chip: read only while it moves.
+
+    Every read is a trip down the I2C bus and can fail: the chip runs from
+    the battery, which can be unplugged while the Pi runs from its own USB.
+    A failed read doesn't raise. It marks the dial lost, and main carries on
+    without one and tries again later, so the backlight and the night
+    schedule never stop for it.
+    """
+
+    lost = False        # a read failed: this dial is no use any more
+    error = None        # ...and why
 
     def __init__(self, lg, handle, clk, dt, now=None):
         self.lg, self.h, self.clk, self.dt = lg, handle, clk, dt
+        self.last = 0
         self.moved = threading.Event()
         self.callbacks = []
         for line in (clk, dt):      # the chip has its own pull-ups
@@ -328,8 +341,23 @@ class ChipDial:
         self.moved.set()
 
     def read(self):
-        return ((self.lg.gpio_read(self.h, self.clk) << 1)
-                | self.lg.gpio_read(self.h, self.dt))
+        try:
+            self.last = ((self.lg.gpio_read(self.h, self.clk) << 1)
+                         | self.lg.gpio_read(self.h, self.dt))
+        except Exception as e:
+            self.lost, self.error = True, e
+        return self.last
+
+    def close(self):
+        for cb in self.callbacks:
+            try:
+                cb.cancel()
+            except Exception:
+                pass
+        try:
+            self.lg.gpiochip_close(self.h)
+        except Exception:
+            pass
 
     def active(self, now):
         if self.moved.is_set():
@@ -353,6 +381,7 @@ class NoDial:
     brightness slider still work."""
 
     h = None
+    lost = False
 
     def __init__(self, retry=False):
         self.retry = retry      # worth another try later (see main)
@@ -501,6 +530,14 @@ def main():
                 last_dir = 0
 
             now = time.monotonic()
+            if dial.lost:
+                # The input chip stopped answering. Carry on without a dial
+                # and look for it again later.
+                print(f"Input chip: {dial.error}: no dial for now", flush=True)
+                dial.close()
+                dial, h = NoDial(retry=True), None
+                accum = 0
+                next_dial_try = now + DIAL_RETRY_S
             if dial.h is None and dial.retry and now >= next_dial_try:
                 was_pending = board == mini_board.PENDING
                 board = settled(board, now, asked_since)
@@ -509,9 +546,12 @@ def main():
                 else:
                     next_dial_try = now + DIAL_RETRY_S
                     again = open_dial(lgpio, board, quiet=not was_pending)
-                    if again.h is not None:
+                    first = again.read() if again.h is not None else 0
+                    if again.lost:
+                        again.close()       # it opens but can't be read yet
+                    elif again.h is not None:
                         dial, h = again, again.h
-                        encoded = dial.read()
+                        encoded = first
                         accum = 0
                         if not was_pending:
                             print("The input chip opened: the dial is back",

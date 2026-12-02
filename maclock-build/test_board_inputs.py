@@ -35,6 +35,9 @@ class FakeLg:
         self.closed = []
         self.levels = {}         # (handle, line) -> 0 or 1
         self.callbacks = []
+        self.cancelled = 0
+        self.reads = []          # (handle, line)
+        self.reads_fail = False
 
     def gpiochip_open(self, n):
         assert n == 0
@@ -58,9 +61,14 @@ class FakeLg:
 
     def callback(self, h, line, edge, func):
         self.callbacks.append((h, line, func))
-        return types.SimpleNamespace(cancel=lambda: None)
+        def cancel():
+            self.cancelled += 1
+        return types.SimpleNamespace(cancel=cancel)
 
     def gpio_read(self, h, line):
+        self.reads.append((h, line))
+        if self.reads_fail:
+            raise OSError('I2C read failed')
         return self.levels.get((h, line), 1)
 
 
@@ -283,6 +291,59 @@ class ChipDialReads(unittest.TestCase):
     def test_both_contacts_are_watched(self):
         self.assertEqual([(h, line) for h, line, _ in self.lg.callbacks],
                          [(CHIP, mb.LINE_DIAL_A), (CHIP, mb.LINE_DIAL_B)])
+
+    def test_a_read_that_fails_loses_the_dial_and_raises_nothing(self):
+        # The chip runs from the battery; unplug it and every read fails.
+        # That must not take the backlight's helper down with it.
+        self.lg.levels = {(CHIP, mb.LINE_DIAL_A): 1, (CHIP, mb.LINE_DIAL_B): 0}
+        self.assertEqual(self.dial.read(), 0b10)
+        self.assertFalse(self.dial.lost)
+        self.lg.reads_fail = True
+        self.assertEqual(self.dial.read(), 0b10)    # the last good reading: no step
+        self.assertTrue(self.dial.lost)
+        self.assertIn('I2C read failed', str(self.dial.error))
+
+    def test_closing_lets_go_of_everything(self):
+        self.dial.close()
+        self.assertEqual(self.lg.cancelled, 2)
+        self.assertEqual(self.lg.closed, [CHIP])
+
+    def test_the_other_dials_are_never_lost(self):
+        self.assertFalse(bc.NoDial().lost)
+        self.assertFalse(bc.PinDial(FakeLg(), PI).lost)
+
+    def test_main_drops_a_lost_dial_and_tries_again(self):
+        with open(bc.__file__) as f:
+            loop = f.read().split('def main():', 1)[1]
+        lost = loop.index('if dial.lost:')
+        self.assertIn('dial, h = NoDial(retry=True), None', loop[lost:lost + 500])
+        # A chip that opens but can't be read is not taken as the dial.
+        self.assertLess(loop.index('if again.lost:'), loop.index('dial, h = again, again.h'))
+
+
+class ButtonKeepalive(unittest.TestCase):
+    """The input chip reports a change once, until it is read. If one is
+    missed, only a read brings the buttons back."""
+
+    def test_reads_the_chip_once_a_period(self):
+        lg = FakeLg()
+        k = bh.Keepalive(lg, CHIP, mb.LINE_SW1, now=100.0)
+        self.assertFalse(k.tick(100.5))
+        self.assertEqual(lg.reads, [])
+        self.assertTrue(k.tick(100.0 + bh.CHIP_KEEPALIVE_S))
+        self.assertFalse(k.tick(100.1 + bh.CHIP_KEEPALIVE_S))
+        self.assertTrue(k.tick(100.0 + 2 * bh.CHIP_KEEPALIVE_S))
+        self.assertEqual(lg.reads, [(CHIP, mb.LINE_SW1)] * 2)
+
+    def test_a_read_that_fails_is_let_go(self):
+        lg = FakeLg()
+        lg.reads_fail = True
+        k = bh.Keepalive(lg, CHIP, mb.LINE_SW1, now=0.0)
+        self.assertTrue(k.tick(bh.CHIP_KEEPALIVE_S))
+
+    def test_only_on_the_input_chip(self):
+        with open(bh.__file__) as f:
+            self.assertIn('keepalive = (None if pull else', f.read())
 
 
 if __name__ == "__main__":

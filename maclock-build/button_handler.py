@@ -44,6 +44,12 @@ DEBOUNCE_MS = 50         # reject contact bounce; low enough a double-press stil
 DOUBLE_PRESS_MS = 500    # two presses within this window count as a double-press
 HOLD_S = 10.0            # holding a button this long counts as a hold
 POLL_S = 0.025           # how often a held button is checked for its release
+# The rev 2027.01 board's input chip tells the Pi of a change by pulling one
+# line low, and lets go when it is read. A change that lands in the middle of
+# a read can be missed, and then nothing more would ever be reported. Reading
+# the chip this often clears that. brightness_control.py does the same for the
+# dial, but it may not be running, or may have no dial open.
+CHIP_KEEPALIVE_S = 1.0
 
 # Single-press action per button (list for subprocess.Popen).
 COMMANDS = {
@@ -170,6 +176,25 @@ def dispatch(actions):
         run(command_for(gpio, action, os.path.exists(SETUP_REQUESTED)))
 
 
+class Keepalive:
+    """Reads one of the input chip's lines every CHIP_KEEPALIVE_S. The value
+    doesn't matter and neither does a failure: the read itself is the point."""
+
+    def __init__(self, lg, handle, line, now, period=CHIP_KEEPALIVE_S):
+        self.lg, self.h, self.line, self.period = lg, handle, line, period
+        self.due = now + period
+
+    def tick(self, now):
+        if now < self.due:
+            return False
+        self.due = now + self.period
+        try:
+            self.lg.gpio_read(self.h, self.line)
+        except Exception:
+            pass
+        return True
+
+
 def open_buttons(lg, board=mini_board):
     """Where the buttons are: (gpiochip handle, {button: line}, pull flag),
     or None if this Mini has none to read just now.
@@ -232,8 +257,13 @@ def main():
         # release only counts once the pin has read "up" twice in a row, so
         # contact bounce on the way down can't end a hold early.
         ups = {}
+        # Only the input chip needs it: the Pi's own pins report every edge.
+        keepalive = (None if pull else
+                     Keepalive(lgpio, h, lines[BTN1_PIN], time.monotonic()))
         while not stop.wait(POLL_S):
             now = time.monotonic()
+            if keepalive:
+                keepalive.tick(now)
             actions = []
             with lock:
                 for gpio, is_down in list(logic.down.items()):

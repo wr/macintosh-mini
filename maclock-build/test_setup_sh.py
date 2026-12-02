@@ -968,13 +968,35 @@ class BoardSetting(unittest.TestCase):
                            capture_output=True, text=True)
         self.assertEqual(r.stdout, '[0]\n')      # no settings file yet: no board
 
-    def helpers_install(self, board):
+    def test_board_flag_on_a_run_that_leaves_the_hardware_alone(self):
+        def needs(flag, recorded, had):
+            script = (function('board_change_needs_hardware')
+                      + f'board_change_needs_hardware "{flag}" "{recorded}" "{had}" '
+                      '&& echo yes || echo no\n')
+            return subprocess.run(['bash', '-c', script], capture_output=True,
+                                  text=True).stdout.strip()
+        # A different board on a Mac whose hardware is set up: not recorded
+        # without the step that switches its services over.
+        self.assertEqual(needs('2027.01', '2026.11', 1), 'yes')
+        self.assertEqual(needs('2026.11', '2027.01', 1), 'yes')
+        self.assertEqual(needs('2026.11', '', 1), 'yes')
+        # No flag, the same board, or no hardware yet: nothing to do.
+        self.assertEqual(needs('', '2026.11', 1), 'no')
+        self.assertEqual(needs('2026.11', '2026.11', 1), 'no')
+        self.assertEqual(needs('2027.01', '', 0), 'no')
+        self.assertIn('board_change_needs_hardware "$BOARD" "$INSTALLED_BOARD" '
+                      '"${INSTALLED_MACLOCK:-0}" \\\n    && die', SETUP)
+
+    def helpers_install(self, board, overlay_loaded=False, everything=False):
         tmp = Path(tempfile.mkdtemp())
         (tmp / 'bin').mkdir()
         (tmp / 'bin' / 'curl').write_text(
             '#!/bin/bash\nwhile [ $# -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done\n'
             'echo x > "$out"\n')
-        (tmp / 'bin' / 'sudo').write_text(f'#!/bin/bash\necho "$@" >> {tmp}/sudo.log\n')
+        listing = 'echo "0:  dtoverlay=maclock-2027"' if overlay_loaded else ':'
+        (tmp / 'bin' / 'sudo').write_text(
+            f'#!/bin/bash\necho "$@" >> {tmp}/sudo.log\n'
+            f'[ "$1 $2" = "dtoverlay -l" ] && {listing}\nexit 0\n')
         for f in ('curl', 'sudo'):
             (tmp / 'bin' / f).chmod(0o755)
         script = (function('install_gpio_helpers')
@@ -985,7 +1007,24 @@ class BoardSetting(unittest.TestCase):
                            env={'PATH': f'{tmp}/bin:{os.environ["PATH"]}', 'HOME': str(tmp)})
         self.assertEqual(r.stdout, 'returned 0\n', r.stderr)
         return [l for l in (tmp / 'sudo.log').read_text().splitlines()
-                if l.startswith('systemctl')]
+                if everything or l.startswith('systemctl')]
+
+    def test_leaving_2027_01_takes_its_overlay_away(self):
+        # It holds GPIO 10, 11 and 27, which the helpers go back to.
+        got = self.helpers_install('2026.11', overlay_loaded=True, everything=True)
+        stop = got.index('systemctl stop brightness-control.service button-handler.service')
+        gone = got.index('dtoverlay -r maclock-2027')
+        back = got.index('systemctl restart brightness-control.service button-handler.service')
+        self.assertLess(got.index('systemctl disable --now mini-board.service mini-battery.service'), stop)
+        self.assertLess(stop, gone)
+        self.assertLess(gone, back)
+
+    def test_no_overlay_loaded_means_nothing_is_stopped_or_removed(self):
+        # Every Mac that never had the 2027.01 board: the update leaves the
+        # helpers running until their own restart.
+        got = self.helpers_install('2026.11', everything=True)
+        self.assertNotIn('dtoverlay -r maclock-2027', got)
+        self.assertFalse([l for l in got if l.startswith('systemctl stop')])
 
     def test_the_2027_01_services_are_switched_on_only_for_that_board(self):
         for board in ('', '2026.02', '2026.05', '2026.09', '2026.11'):

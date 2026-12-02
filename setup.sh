@@ -1455,6 +1455,12 @@ board_choice() {
   else echo ask
   fi
 }
+# True when --board ($1) names a board other than the recorded one ($2) on a
+# Mac whose hardware is already set up ($3 = 1), on a run that leaves the
+# hardware alone.
+board_change_needs_hardware() {
+  [[ -n $1 && $1 != "$2" && $3 == 1 ]]
+}
 if [[ $INSTALL_MACLOCK -eq 1 ]]; then
   BOARD=$(board_choice "$BOARD" "$INSTALLED_BOARD" "${INSTALLED_MACLOCK:-0}")
   if [[ $BOARD == ask ]]; then
@@ -1462,6 +1468,12 @@ if [[ $INSTALL_MACLOCK -eq 1 ]]; then
     pick_board "" || die "Cancelled"
   fi
 else
+  # Changing the board means switching its services on or off and starting
+  # the helpers again, which is the hardware step's work. Recording a new
+  # board without it would leave the settings saying one thing and the Mac
+  # doing another.
+  board_change_needs_hardware "$BOARD" "$INSTALLED_BOARD" "${INSTALLED_MACLOCK:-0}" \
+    && die "--board $BOARD changes this Mac's main board (recorded: ${INSTALLED_BOARD:-none}). Add --maclock so the hardware set-up runs too."
   BOARD=$(board_choice "$BOARD" "$INSTALLED_BOARD" 1)    # nothing to ask about
 fi
 
@@ -1999,6 +2011,13 @@ EOF
       sudo systemctl restart mini-board.service
     else
       sudo systemctl disable --now mini-board.service mini-battery.service 2>/dev/null || true
+      # A Mac just moved off rev 2027.01 still has that board's overlay
+      # loaded, and it holds the pins the helpers are about to go back to.
+      # They let go of the input chip first, then the overlay goes.
+      if sudo dtoverlay -l 2>/dev/null | grep -q maclock-2027; then
+        sudo systemctl stop brightness-control.service button-handler.service 2>/dev/null || true
+        sudo dtoverlay -r maclock-2027 2>/dev/null || true
+      fi
     fi
     # restart, not start: on an update the old script is still running
     sudo systemctl restart brightness-control.service button-handler.service
