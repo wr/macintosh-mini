@@ -88,9 +88,9 @@ BASILISK_STAMP=/usr/local/share/macintosh-mini/basilisk.commit
 SHEEPSHAVER_STAMP=/usr/local/share/macintosh-mini/sheepshaver.commit
 # Our clean Mac OS 8.1 disk for Basilisk II (github.com/wr/maclock-software),
 # offered when $HOME has no disk image. Each version is a new file: pin all four.
-DISK_DL_VERSION="2026.10.1"
+DISK_DL_VERSION="2026.12"
 DISK_DL_URL="https://archive.org/download/macos-8.1-basilisk-ii/macos-8.1-basilisk-ii-$DISK_DL_VERSION.zip"
-DISK_DL_SHA256="ce6ee4ba5294182535d20bf6639f64415376e4420b3473167803315e615c97fa"
+DISK_DL_SHA256="03b7e66ea6d4e5b166c918d98455cbb472899daaaba53297b62c5c26875f2ec6"
 DISK_DL_MB=52
 
 # How both emulators are built, on the Pi and by CI: CI reads this block (and
