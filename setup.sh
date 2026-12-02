@@ -750,10 +750,11 @@ INSTALLED_AUDIO_GATE=$(state_get AUDIO_GATE)
 # Empty on installs before 1.14.0: 1.13.0 gave every Mac the web page without
 # asking, so the update asks rather than keep or drop it unasked.
 INSTALLED_WEB_PAGE=$(state_get WEB_PAGE)
-# The last BOARD line, with any white space taken out: mini_board.py and the
-# two services' start conditions read the file the same way.
+# The last BOARD line, with any white space taken out: setting() in
+# mini_board.py reads the file the same way. Byte by byte (LC_ALL=C), as it
+# does, so a stray byte elsewhere in the file changes nothing.
 installed_board() {
-  { sed -n 's/^BOARD=//p' "$1" | tail -n 1 | tr -d '[:space:]'; } 2>/dev/null || true
+  { LC_ALL=C sed -n 's/^BOARD=//p' "$1" | tail -n 1 | LC_ALL=C tr -d '[:space:]'; } 2>/dev/null || true
 }
 INSTALLED_BOARD=$(installed_board "$INSTALL_STATE")
 # 1.10.0 put the audio gate on every Mac with the Maclock hardware and recorded
@@ -1297,8 +1298,8 @@ Without one, anyone on your Wi-Fi can open it."
 # The settings editor. $1 = the emulator's prefs, or "" on a hardware-only
 # install; $2 = 1 for Basilisk II. Select edits the highlighted setting; Back
 # returns to the previous menu. Emulator settings change in place at once;
-# Night dimming, Speaker auto-mute and Web page take effect when the install
-# runs.
+# Night dimming, Speaker auto-mute, Web page and Main board take effect when
+# the install runs.
 configure_existing() {
   local prefs=$1 isb=$2 cur_disk cur_depth cur_chime cur_color cur_modelid cur_model cur_atalk cur_gate cur_web cur_board pick
   local rows=()
@@ -1991,7 +1992,10 @@ EOF
     # never start and never show in the log.
     if [[ $BOARD == 2027.01 ]]; then
       sudo systemctl enable mini-board.service mini-battery.service
-      # First: the helpers wait for its answer.
+      # The helpers let go first: on a Mac just moved to this board they
+      # still hold the Pi's pins, which the input chip's overlay needs.
+      sudo systemctl stop brightness-control.service button-handler.service 2>/dev/null || true
+      # Then this, before they start again: they wait for its answer.
       sudo systemctl restart mini-board.service
     else
       sudo systemctl disable --now mini-board.service mini-battery.service 2>/dev/null || true
@@ -2639,11 +2643,14 @@ record_install() {
   [[ $INSTALL_BASILISK -eq 1 ]] && emulator=basilisk
   [[ $INSTALL_SHEEPSHAVER -eq 1 ]] && emulator=sheepshaver
   [[ $INSTALL_MACLOCK -eq 1 ]] && maclock=1
-  printf 'VERSION=%s\nMACLOCK=%s\nEMULATOR=%s\nPERF=%s\nBLUETOOTH=%s\nAUDIO_GATE=%s\nWEB_PAGE=%s\n' \
-    "$VERSION" "$maclock" "$emulator" "${PERF:-0}" "$BLUETOOTH" "$AUDIO_GATE" "$WEB_PAGE" \
-    | sudo tee "$INSTALL_STATE" >/dev/null
-  # The main board, if one is recorded (see board_choice).
-  [[ -z $BOARD ]] || printf 'BOARD=%s\n' "$BOARD" | sudo tee -a "$INSTALL_STATE" >/dev/null
+  # Written whole to a new file that then takes the old one's place: the
+  # helpers read BOARD from here, and a file cut short would lose it. The
+  # main board's line is there only if one is recorded (see board_choice).
+  { printf 'VERSION=%s\nMACLOCK=%s\nEMULATOR=%s\nPERF=%s\nBLUETOOTH=%s\nAUDIO_GATE=%s\nWEB_PAGE=%s\n' \
+      "$VERSION" "$maclock" "$emulator" "${PERF:-0}" "$BLUETOOTH" "$AUDIO_GATE" "$WEB_PAGE"
+    [[ -z $BOARD ]] || printf 'BOARD=%s\n' "$BOARD"
+  } | sudo tee "$INSTALL_STATE.new" >/dev/null || return $?
+  sudo mv "$INSTALL_STATE.new" "$INSTALL_STATE"
 }
 run "Recording the install" record_install
 

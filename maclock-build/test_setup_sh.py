@@ -940,13 +940,28 @@ class BoardSetting(unittest.TestCase):
         conf = tmp / 'conf'
         for text in ('BOARD=2027.01\n', 'BOARD=2027.01 \n', 'BOARD=2027.01\r\n',
                      'BOARD=2026.11\nBOARD=2027.01\n', 'BOARD=2027.01\nBOARD=2026.11\n',
-                     'BOARD=2026.09\n', 'VERSION=1.15.0\n', 'XBOARD=2027.01\n', ''):
-            conf.write_text(text)
+                     'BOARD=2026.09\n', 'VERSION=1.15.0\n', 'XBOARD=2027.01\n', '',
+                     'BOARD=\t2027.01\v\f\n', 'BOARD=2027.010\n',
+                     # a non-breaking space is not white space to either
+                     'BOARD=2027.01\u00a0\n', 'BOARD=\u00a02026.11\n',
+                     # bytes that aren't text, on another line and on this one
+                     b'# caf\xe9\nBOARD=2026.11\n', b'BOARD=2027.01\nNOTE=\xff\n',
+                     b'BOARD=2027.01\xff\n'):
+            if isinstance(text, bytes):
+                conf.write_bytes(text)
+            else:
+                conf.write_text(text, encoding='utf-8')
             script = function('installed_board') + f'installed_board {conf}\n'
             r = subprocess.run(['bash', '-euo', 'pipefail', '-c', script],
-                               capture_output=True, text=True)
+                               capture_output=True)
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertEqual(r.stdout or None, mini_board.setting(str(conf)), repr(text))
+            # What the installer does with it next (valid_board): a value
+            # that names no board counts as none.
+            got = r.stdout.decode('latin-1')
+            self.assertEqual(got if got in mini_board.BOARDS else None,
+                             mini_board.setting(str(conf)), repr(text))
+            if got not in mini_board.BOARDS:
+                self.assertNotEqual(got.strip(), '2027.01', repr(text))
         conf.unlink()
         script = function('installed_board') + f'installed_board {conf}; echo "[$?]"\n'
         r = subprocess.run(['bash', '-euo', 'pipefail', '-c', script],
@@ -981,6 +996,10 @@ class BoardSetting(unittest.TestCase):
                     self.assertTrue(line.startswith('systemctl disable'), (board, line))
         got = self.helpers_install('2027.01')
         self.assertIn('systemctl enable mini-board.service mini-battery.service', got)
+        # The helpers let go of the pins, then the start-up step, then they
+        # start again and find its answer.
+        self.assertLess(got.index('systemctl stop brightness-control.service button-handler.service'),
+                        got.index('systemctl restart mini-board.service'))
         self.assertLess(got.index('systemctl restart mini-board.service'),
                         got.index('systemctl restart brightness-control.service button-handler.service'))
         self.assertIn('systemctl restart mini-battery.service', got)
@@ -1053,6 +1072,16 @@ class BoardSetting(unittest.TestCase):
 
     def test_no_line_when_none_is_recorded(self):
         self.assertNotIn('BOARD', self.record(''))
+
+    def test_the_record_is_written_in_one_go(self):
+        # Never the file without its BOARD line, even for a moment: a new
+        # file, whole, takes the old one's place.
+        fn = function('record_install')
+        self.assertNotIn('tee -a', fn)
+        self.assertNotIn('tee "$INSTALL_STATE"', fn)
+        self.assertEqual(fn.count('sudo tee "$INSTALL_STATE.new"'), 1)
+        self.assertIn('sudo mv "$INSTALL_STATE.new" "$INSTALL_STATE"', fn)
+        self.assertLess(fn.index("printf 'BOARD=%s"), fn.index('sudo tee'))
 
     def test_overlay_is_compiled_but_never_put_in_config_txt(self):
         self.assertIn('compile_overlay maclock-2027', SETUP)

@@ -183,7 +183,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now brightness-control button-handler
 ```
 
-For a rev 2027.01 main board, add [`mini-board.service`](./mini-board.service) and [`mini-battery.service`](./mini-battery.service) the same way and switch them on. Leave them off on any other board (the installer does); switched on there by mistake, each still refuses to start unless the settings say `BOARD=2027.01`:
+For a rev 2027.01 main board, add [`mini-board.service`](./mini-board.service) and [`mini-battery.service`](./mini-battery.service) the same way and switch them on. Leave them off on any other board (the installer does); switched on there by mistake, each still does nothing unless the settings say `BOARD=2027.01`:
 
 ```bash
 for f in mini-board.service mini-battery.service; do

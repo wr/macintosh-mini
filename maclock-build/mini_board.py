@@ -111,18 +111,27 @@ def setting(path=CONF):
     there is no line or it names no board we know.
 
     The last BOARD line counts, with any white space taken out. The
-    installer (installed_board in setup.sh) and the two services' start
-    conditions read the file the same way: if they disagreed, a Mac could
-    have helpers on one board's pins and a start-up step for the other's.
+    installer (installed_board in setup.sh) reads the file the same way: if
+    the two disagreed, a Mac could have helpers on one board's pins and
+    services for the other's. Everything else asks here.
+
+    Read as bytes: both helpers call this on every board as they start, and
+    a stray byte that isn't text, left by an editor, must not stop them.
+    White space is what `tr -d '[:space:]'` takes out in the installer, and
+    no more: a non-breaking space is not.
     """
     value = None
     try:
-        with open(path) as f:
-            for line in f:
-                if line.startswith('BOARD='):
-                    value = ''.join(line[len('BOARD='):].split())
+        with open(path, 'rb') as f:
+            data = f.read()
     except OSError:
         return None
+    for line in data.split(b'\n'):
+        if line.startswith(b'BOARD='):
+            value = line[len(b'BOARD='):].translate(None, b' \t\r\v\f')
+    if value is None:
+        return None
+    value = value.decode('latin-1')
     return value if value in BOARDS else None
 
 
@@ -334,8 +343,9 @@ def set_up(lg, run=subprocess.run, sleep=time.sleep, clock=time.monotonic):
 
 def main():
     if setting() != NEW:
-        # mini-board.service doesn't start this on other boards; run by
-        # hand, say why there is nothing to do.
+        # The installer switches mini-board.service on for that board alone.
+        # Switched on elsewhere by mistake, or run by hand, say why there is
+        # nothing to do.
         log(f'mini-board: BOARD is not {NEW} in {CONF}: nothing to set up')
         return 0
     result = NO_CHIP

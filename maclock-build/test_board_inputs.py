@@ -194,6 +194,43 @@ class WhereTheDialIs(unittest.TestCase):
         self.assertEqual(lg.claims, [])     # the backlight still runs
 
 
+class PendingAnswer(unittest.TestCase):
+    """brightness_control lights the screen before the board's start-up step
+    has reported, then keeps asking for its answer."""
+
+    def peek(self, answer):
+        self.peeks = 0
+
+        def peek():
+            self.peeks += 1
+            return answer
+        return peek
+
+    def test_an_answer_already_in_is_kept_without_asking(self):
+        for board in (mb.OLD, mb.NEW, mb.NO_CHIP):
+            got = bc.settled(board, 1000.0, 0.0, peek=self.peek(mb.PENDING))
+            self.assertEqual(got, board)
+            self.assertEqual(self.peeks, 0)
+
+    def test_still_pending_inside_the_wait(self):
+        got = bc.settled(mb.PENDING, 10.0 + mb.ANSWER_WAIT_S - 0.1, 10.0,
+                         peek=self.peek(mb.PENDING))
+        self.assertEqual(got, mb.PENDING)
+        self.assertEqual(self.peeks, 1)
+
+    def test_the_answer_when_it_comes(self):
+        for answer in (mb.NEW, mb.NO_CHIP):
+            self.assertEqual(bc.settled(mb.PENDING, 12.0, 10.0, peek=self.peek(answer)),
+                             answer)
+        # However late: an answer beats the wait running out.
+        self.assertEqual(bc.settled(mb.PENDING, 500.0, 10.0, peek=self.peek(mb.NEW)), mb.NEW)
+
+    def test_no_chip_once_the_wait_runs_out(self):
+        got = bc.settled(mb.PENDING, 10.0 + mb.ANSWER_WAIT_S, 10.0,
+                         peek=self.peek(mb.PENDING))
+        self.assertEqual(got, mb.NO_CHIP)
+
+
 class PinDialReads(unittest.TestCase):
 
     def test_always_read_and_clk_is_the_high_bit(self):

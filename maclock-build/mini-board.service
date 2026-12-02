@@ -15,9 +15,9 @@ Conflicts=shutdown.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-# The settings' last BOARD line, as mini_board.py reads it. The installer
-# only enables this unit on that board; this is the second check.
-ExecCondition=/bin/sh -c 'b=$$(sed -n "s/^BOARD=//p" /etc/macintosh-mini.conf | tail -n 1 | tr -d "[:space:]"); [ "$$b" = 2027.01 ]'
+# The installer only enables this unit on that board. mini_board.py reads the
+# settings itself and does nothing on any other, so the BOARD line has one
+# reader here, not a second one in shell that could disagree with it.
 ExecStart=/usr/bin/python3 /usr/local/bin/mini_board.py
 # Room for the 10 s it gives the chip's driver (CHIP_WAIT_S in mini_board.py).
 # The helpers give up on it after 30 s (ANSWER_WAIT_S), which must be longer.

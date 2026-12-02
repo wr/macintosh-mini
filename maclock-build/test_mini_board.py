@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 import mini_board as mb
 
@@ -150,6 +151,27 @@ class Setting(unittest.TestCase):
         for text in ('BOARD= 2027.01 \n', 'BOARD=2027.01\r\n', 'BOARD=2027.01'):
             self.put(text)
             self.assertEqual(mb.setting(self.conf), mb.NEW, repr(text))
+
+    def test_only_plain_white_space_is_taken_out(self):
+        # What `tr -d '[:space:]'` takes out in the installer, and no more.
+        # A non-breaking space, pasted in from a web page, is not: the line
+        # then names no board, here and there alike.
+        for text in ('BOARD=2027.01\u00a0\n', 'BOARD=\u00a02027.01\n',
+                     'BOARD=2027.01\u2003\n'):
+            self.put(text)
+            self.assertIsNone(mb.setting(self.conf), repr(text))
+        self.put('BOARD=\t2027.01\v\f\r\n')
+        self.assertEqual(mb.setting(self.conf), mb.NEW)
+
+    def test_a_byte_that_is_not_text_stops_nothing(self):
+        # Both helpers read this file as they start, on every board.
+        for raw, want in ((b'# caf\xe9\nBOARD=2026.11\n', '2026.11'),
+                          (b'BOARD=2027.01\nNOTE=\xff\xfe\n', mb.NEW),
+                          (b'BOARD=2027.01\xff\n', None),
+                          (b'\xff\xfe\x00', None)):
+            with open(self.conf, 'wb') as f:
+                f.write(raw)
+            self.assertEqual(mb.setting(self.conf), want, raw)
 
     def test_the_last_line_counts(self):
         # A line appended by hand under the one an install left.
@@ -358,38 +380,40 @@ class VresetBytes(unittest.TestCase):
 
 
 class Services(unittest.TestCase):
-    """On every board but 2027.01 the two new services must not start."""
+    """On every board but 2027.01 the two new services are switched off, and
+    do nothing if switched on by mistake."""
 
     HERE = os.path.dirname(os.path.abspath(__file__))
 
-    def condition(self, name):
-        with open(os.path.join(self.HERE, name)) as f:
-            lines = [l for l in f if l.startswith('ExecCondition=')]
-        self.assertEqual(len(lines), 1, name)
-        return lines[0]
+    def test_the_services_do_not_read_the_board_line_themselves(self):
+        # mini_board.py is the one reader on the Pi. A second one in a unit
+        # file, in shell, is one more thing that can disagree with it.
+        for name in ('mini-board.service', 'mini-battery.service'):
+            with open(os.path.join(self.HERE, name)) as f:
+                text = f.read()
+            self.assertNotIn('ExecCondition', text, name)
+            self.assertNotIn('BOARD=', text, name)
+            self.assertIn('ExecStart=/usr/bin/python3 /usr/local/bin/mini_', text, name)
 
-    def test_both_have_the_same_start_condition(self):
-        self.assertEqual(self.condition('mini-board.service'),
-                         self.condition('mini-battery.service'))
+    def test_the_start_up_step_does_nothing_on_another_board(self):
+        # Switched on by mistake: no overlay, no answer file, a clean exit.
+        for rev in (None,) + mb.PIN_BOARDS:
+            said = []
+            with mock.patch.object(mb, 'setting', return_value=rev), \
+                    mock.patch.object(mb, 'set_up', side_effect=AssertionError('ran')), \
+                    mock.patch.object(mb, 'write_board', side_effect=AssertionError('wrote')), \
+                    mock.patch.object(mb, 'log', said.append):
+                self.assertEqual(mb.main(), 0, rev)
+            self.assertIn('nothing to set up', said[0])
 
-    def test_the_start_condition_reads_the_file_as_setting_does(self):
-        # If these disagreed, a Mac could have helpers that think it has one
-        # board and a start-up step that thinks it has the other.
-        line = self.condition('mini-board.service')
-        self.assertTrue(line.startswith("ExecCondition=/bin/sh -c '"))
-        # systemd turns $$ into $ and takes the quotes off
-        command = line[len("ExecCondition=/bin/sh -c '"):].rstrip()[:-1].replace('$$', '$')
-        with tempfile.TemporaryDirectory() as d:
-            conf = os.path.join(d, 'conf')
-            for text in ('BOARD=2027.01\n', 'BOARD=2027.01 \n', 'BOARD=2027.01\r\n',
-                         'BOARD=2026.11\nBOARD=2027.01\n', 'BOARD=2027.01\nBOARD=2026.11\n',
-                         'BOARD=2026.11\n', 'VERSION=1.15.0\n', 'XBOARD=2027.01\n',
-                         'BOARD=2027.010\n', ''):
-                with open(conf, 'w') as f:
-                    f.write(text)
-                r = subprocess.run(
-                    ['/bin/sh', '-c', command.replace('/etc/macintosh-mini.conf', conf)])
-                self.assertEqual(r.returncode == 0, mb.setting(conf) == mb.NEW, repr(text))
+    def test_the_battery_helper_stops_on_another_board(self):
+        import mini_battery
+        said = []
+        with mock.patch.object(mini_battery.mini_board, 'answer', return_value=mb.OLD), \
+                mock.patch.object(mini_battery, 'clear'), \
+                mock.patch.object(mini_battery, 'log', said.append):
+            self.assertEqual(mini_battery.main(), 0)     # 0: systemd leaves it stopped
+        self.assertIn('no battery gauge', said[0])
 
     def test_nothing_pulls_them_in(self):
         # On an older board they are switched off; a Wants= elsewhere would

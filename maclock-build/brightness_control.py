@@ -403,6 +403,22 @@ def open_dial(lg, answer, board=mini_board, quiet=False):
     return NoDial(retry=True)
 
 
+def settled(board, now, asked_since, peek=mini_board.peek):
+    """The board's answer, looked at again while it is still pending.
+
+    An answer already in is kept without another look. A pending one is
+    asked for again, and counts as no chip once the start-up step has had
+    ANSWER_WAIT_S since asked_since to report and hasn't.
+    """
+    if board != mini_board.PENDING:
+        return board
+    board = peek()
+    if (board == mini_board.PENDING
+            and now - asked_since >= mini_board.ANSWER_WAIT_S):
+        return mini_board.NO_CHIP      # it never reported
+    return board
+
+
 def cleanup(*_):
     # Reachable twice on SIGTERM: once from the handler, then again from the
     # finally block as SystemExit unwinds. Only the first pass should run.
@@ -487,11 +503,7 @@ def main():
             now = time.monotonic()
             if dial.h is None and dial.retry and now >= next_dial_try:
                 was_pending = board == mini_board.PENDING
-                if was_pending:
-                    board = mini_board.peek()
-                    if (board == mini_board.PENDING
-                            and now - asked_since >= mini_board.ANSWER_WAIT_S):
-                        board = mini_board.NO_CHIP      # it never reported
+                board = settled(board, now, asked_since)
                 if board == mini_board.PENDING:
                     next_dial_try = now + DIAL_PENDING_S
                 else:
