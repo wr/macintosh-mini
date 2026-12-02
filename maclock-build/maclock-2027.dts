@@ -1,0 +1,57 @@
+/dts-v1/;
+/plugin/;
+
+// The rev 2027.01 main board's input chip, on a software I2C bus.
+//
+// The display takes the Pi's hardware I2C pins for its sync signals, so the
+// main board's TCA9554 (dial, buttons, charging status) is reached over a
+// bit-banged bus on GPIO 10 (SDA) and GPIO 11 (SCL). Its INT line is GPIO 27.
+//
+// mini_board.py loads this at start-up, and only on a Mac whose settings say
+// it has the 2027.01 board: on the 2026.11 and earlier boards those three
+// pins are the dial and a button, so it must never go in config.txt.
+//
+// The battery gauge at 0x36 is on the same bus but is left without a kernel
+// driver on purpose: mini_board.py and mini_battery.py read it themselves, so
+// nothing resets it or changes its settings behind our back.
+//
+// No pulls are set here. mini_board.py turns the Pi's own pull-ups on before
+// loading this, for a board wired by hand without the interposer's resistors.
+
+/ {
+    compatible = "brcm,bcm2835";
+
+    fragment@0 {
+        target-path = "/";
+        __overlay__ {
+            maclock_i2c: i2c@0 {
+                reg = <0xffffffff>;
+                compatible = "i2c-gpio";
+                // <&gpio pin flags>: 6 = active high, open drain
+                gpios = <&gpio 10 6     // SDA
+                         &gpio 11 6>;   // SCL
+                i2c-gpio,delay-us = <2>;    // about 100 kHz
+                #address-cells = <1>;
+                #size-cells = <0>;
+
+                maclock_inputs: gpio@20 {
+                    compatible = "ti,tca9554";
+                    reg = <0x20>;
+                    gpio-controller;
+                    #gpio-cells = <2>;
+                    interrupt-parent = <&gpio>;
+                    // INT, on its falling edge. Asking for the low level
+                    // would catch a change that lands while the chip is
+                    // being read, but INT may also sit low for good if the
+                    // chip loses power (no battery), and a level interrupt
+                    // would then never stop firing. brightness_control.py
+                    // reads the chip once a second instead, which clears a
+                    // missed one.
+                    interrupts = <27 2>;
+                    gpio-line-names = "DIAL_B", "DIAL_A", "SW2", "SW1",
+                                      "CHG_FULL", "CHG_CHARGING", "", "";
+                };
+            };
+        };
+    };
+};

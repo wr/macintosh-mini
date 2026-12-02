@@ -9,6 +9,10 @@
 # Button 1: GPIO 27 (Pin 13)
 # Button 2: GPIO 26 (Pin 37)
 #
+# On a rev 2027.01 main board the buttons are on its input chip instead
+# (SW1 on P3, SW2 on P2). BOARD in /etc/macintosh-mini.conf says which board
+# the Mac has (mini_board.py).
+#
 # Edit the COMMANDS / DOUBLE_COMMANDS / HOLD_COMMANDS dicts below to set what
 # each button does.
 #
@@ -28,6 +32,11 @@ except ImportError:
     print('lgpio not found. Install: sudo apt-get install python3-lgpio')
     sys.exit(1)
 
+# No fallback if this is missing. It says which board the Mac has, and a
+# helper that assumed an older board on a rev 2027.01 Mac would read the
+# input chip's INT line as the power button.
+import mini_board
+
 # --- Config ---
 BTN1_PIN = 27
 BTN2_PIN = 26
@@ -35,6 +44,12 @@ DEBOUNCE_MS = 50         # reject contact bounce; low enough a double-press stil
 DOUBLE_PRESS_MS = 500    # two presses within this window count as a double-press
 HOLD_S = 10.0            # holding a button this long counts as a hold
 POLL_S = 0.025           # how often a held button is checked for its release
+# The rev 2027.01 board's input chip tells the Pi of a change by pulling one
+# line low, and lets go when it is read. A change that lands in the middle of
+# a read can be missed, and then nothing more would ever be reported. Reading
+# the chip this often clears that. brightness_control.py does the same for the
+# dial, but it may not be running, or may have no dial open.
+CHIP_KEEPALIVE_S = 1.0
 
 # Single-press action per button (list for subprocess.Popen).
 COMMANDS = {
@@ -161,26 +176,79 @@ def dispatch(actions):
         run(command_for(gpio, action, os.path.exists(SETUP_REQUESTED)))
 
 
+class Keepalive:
+    """Reads one of the input chip's lines every CHIP_KEEPALIVE_S. The value
+    doesn't matter and neither does a failure: the read itself is the point."""
+
+    def __init__(self, lg, handle, line, now, period=CHIP_KEEPALIVE_S):
+        self.lg, self.h, self.line, self.period = lg, handle, line, period
+        self.due = now + period
+
+    def tick(self, now):
+        if now < self.due:
+            return False
+        self.due = now + self.period
+        try:
+            self.lg.gpio_read(self.h, self.line)
+        except Exception:
+            pass
+        return True
+
+
+def open_buttons(lg, board=mini_board):
+    """Where the buttons are: (gpiochip handle, {button: line}, pull flag),
+    or None if this Mini has none to read just now.
+
+    An older board (and any Mini with no answer): the Pi's own pins with its
+    pull-ups, exactly as before. A rev 2027.01 board: its input chip, and
+    never the Pi's pins, because there GPIO 27 is the chip's INT line, not a
+    button. Reading it as the power button would shut the Mac down the first
+    time the dial turned.
+    """
+    answer = board.answer()
+    if answer == board.NEW:
+        found = board.find_chip(lg)
+        if found is None:       # systemd tries again in a moment
+            raise RuntimeError(
+                "rev 2027.01 board, but its input chip won't open")
+        return (found[0],
+                {BTN1_PIN: board.LINE_SW1, BTN2_PIN: board.LINE_SW2}, 0)
+    if answer == board.NO_CHIP:
+        return None
+    return (lg.gpiochip_open(0),
+            {BTN1_PIN: BTN1_PIN, BTN2_PIN: BTN2_PIN}, lg.SET_PULL_UP)
+
+
 def main():
-    h = lgpio.gpiochip_open(0)
+    opened = open_buttons(lgpio)
+    if opened is None:
+        # Nothing to restart for: the answer stands until the next start-up.
+        print(f"Rev 2027.01 board: {mini_board.no_chip_reason()}. "
+              "No buttons.", flush=True)
+        return
+    h, lines, pull = opened
+    button_on = {line: button for button, line in lines.items()}
     logic = ButtonLogic()
 
-    def on_press(chip, gpio, level, tick):
+    def on_press(chip, line, level, tick):
         # level: 0=falling (button down with pull-up), 1=rising, 2=watchdog timeout
         if level != 0:
             return
+        gpio = button_on[line]
         with lock:
             actions = logic.press(gpio, time.monotonic())
         dispatch(actions)
 
-    # Claim with falling-edge alerts and pull-up
-    lgpio.gpio_claim_alert(h, BTN1_PIN, lgpio.FALLING_EDGE, lgpio.SET_PULL_UP)
-    lgpio.gpio_claim_alert(h, BTN2_PIN, lgpio.FALLING_EDGE, lgpio.SET_PULL_UP)
+    # Claim with falling-edge alerts, and the Pi's pull-up on its own pins.
+    # The input chip has pull-ups of its own.
+    callbacks = []
+    for line in lines.values():
+        lgpio.gpio_claim_alert(h, line, lgpio.FALLING_EDGE, pull)
+        callbacks.append(lgpio.callback(h, line, lgpio.FALLING_EDGE, on_press))
 
-    cb1 = lgpio.callback(h, BTN1_PIN, lgpio.FALLING_EDGE, on_press)
-    cb2 = lgpio.callback(h, BTN2_PIN, lgpio.FALLING_EDGE, on_press)
-
-    print(f'Button handler running. BTN1=GPIO{BTN1_PIN}, BTN2=GPIO{BTN2_PIN}', flush=True)
+    where = ('GPIO' if pull else 'input chip line ')
+    print(f'Button handler running. BTN1={where}{lines[BTN1_PIN]}, '
+          f'BTN2={where}{lines[BTN2_PIN]}', flush=True)
 
     stop = threading.Event()
 
@@ -189,14 +257,19 @@ def main():
         # release only counts once the pin has read "up" twice in a row, so
         # contact bounce on the way down can't end a hold early.
         ups = {}
+        # Only the input chip needs it: the Pi's own pins report every edge.
+        keepalive = (None if pull else
+                     Keepalive(lgpio, h, lines[BTN1_PIN], time.monotonic()))
         while not stop.wait(POLL_S):
             now = time.monotonic()
+            if keepalive:
+                keepalive.tick(now)
             actions = []
             with lock:
                 for gpio, is_down in list(logic.down.items()):
                     if not is_down:
                         continue
-                    if lgpio.gpio_read(h, gpio) == 1:
+                    if lgpio.gpio_read(h, lines[gpio]) == 1:
                         ups[gpio] = ups.get(gpio, 0) + 1
                         if ups[gpio] >= 2:
                             ups[gpio] = 0
@@ -218,8 +291,8 @@ def main():
     try:
         stop.wait()
     finally:
-        cb1.cancel()
-        cb2.cancel()
+        for cb in callbacks:
+            cb.cancel()
         lgpio.gpiochip_close(h)
 
 

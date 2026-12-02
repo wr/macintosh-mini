@@ -88,16 +88,18 @@ Two helpers drive the brightness dial and the two buttons on the front:
 - [`brightness_control.py`](./brightness_control.py) samples the dial every 1 ms, decodes the gray code, and sets the backlight through the kernel `pwm-gpio` driver on GPIO 18 (`/sys/class/pwm`).
 - [`button_handler.py`](./button_handler.py) handles the buttons. By default the right button (SW1, GPIO 27) shuts the Pi down, and the left button (SW2, GPIO 26) restarts the emulator, quits to a prompt when pressed twice, or starts Wi-Fi setup from a phone when held for 10 seconds (the installer sets that up; see [`mac_setup.py`](./mac_setup.py)). Edit the `COMMANDS`, `DOUBLE_COMMANDS` and `HOLD_COMMANDS` dicts to change them.
 
-Install both to `/usr/local/bin/`, with [`night_schedule.py`](./night_schedule.py), which the dial script needs for night dimming (step 3):
+Install both to `/usr/local/bin/`, with [`night_schedule.py`](./night_schedule.py), which the dial script needs for night dimming (step 3), and [`mini_board.py`](./mini_board.py), which tells both which main board the Mac has (see [Which main board](#which-main-board)). Neither helper starts without it:
 
 ```bash
 curl -fL -o brightness_control.py https://raw.githubusercontent.com/wr/macintosh-mini/main/maclock-build/brightness_control.py
 curl -fL -o night_schedule.py     https://raw.githubusercontent.com/wr/macintosh-mini/main/maclock-build/night_schedule.py
 curl -fL -o button_handler.py     https://raw.githubusercontent.com/wr/macintosh-mini/main/maclock-build/button_handler.py
+curl -fL -o mini_board.py         https://raw.githubusercontent.com/wr/macintosh-mini/main/maclock-build/mini_board.py
 
 sudo apt-get install -y python3-lgpio
 sudo install -m755 brightness_control.py /usr/local/bin/brightness_control.py
 sudo install -m644 night_schedule.py     /usr/local/bin/night_schedule.py
+sudo install -m755 mini_board.py         /usr/local/bin/mini_board.py
 sudo install -m755 button_handler.py     /usr/local/bin/button_handler.py
 ```
 
@@ -124,6 +126,46 @@ EOF
 sudo chmod 755 /usr/local/bin/sheepshaver-restart.sh /usr/local/bin/macintosh-quit.sh
 ```
 
+### Which main board
+
+The installer asks which main board the Mac has, by the revision printed on the board, and records it as a `BOARD` line in `/etc/macintosh-mini.conf`. Nothing tries to work it out from the pins.
+
+| `BOARD=` | Where the dial and buttons are |
+|---|---|
+| `2026.02`, `2026.05`, `2026.09`, `2026.11`, or no line | On the Pi's own pins, as described above. Nothing extra runs. |
+| `2027.01` | On the main board's input chip, read over I²C. See below. |
+
+A Mac that was set up before the installer asked has no line, which means the Pi's own pins. To change the board later, run the installer and pick Edit settings, then Main board. By hand, change the line and restart; going to or from rev 2027.01 also means switching its two services on or off (step 3), which the installer does for you. Setting up by hand, add the line yourself. Keep it to one line: if there are several, the last one counts.
+
+Get this right. Rev 2027.01 uses the same three pins for different things: with `BOARD` naming an older board on a rev 2027.01 Mac, turning the dial can shut the Mac down, because the old power-button pin is the input chip's interrupt line there. With `BOARD=2027.01` on an older board there is no dial and no buttons, and the log says the input chip isn't answering.
+
+### Rev 2027.01 main board
+
+On the rev 2027.01 main board the dial and buttons are not on the Pi's pins. They are on an input chip (a TCA9554) on the main board, next to a battery gauge (a MAX17048), and the Pi reads both over a software I²C bus on GPIO 10 (data) and GPIO 11 (clock), with the chip's interrupt line on GPIO 27.
+
+- [`mini_board.py`](./mini_board.py) runs once at start-up, and only when `BOARD=2027.01`. It loads [`maclock-2027.dts`](./maclock-2027.dts), which sets up the bus and the kernel's driver for the input chip, checks that a real chip answers, sets up the gauge, and writes the outcome to `/run/maclock/board`.
+- The two helpers above then use the input chip, and never the Pi's own pins. If no chip answered (the chip runs from the battery, so a Pi on its own USB with no battery connected is one way), there is no dial and no buttons until the next start-up; the screen still lights.
+- [`mini_battery.py`](./mini_battery.py) writes the battery's charge, its voltage, and whether it is charging or full to `/run/maclock/battery`. Nothing shows it yet.
+
+To set it up by hand:
+
+```bash
+for f in mini_battery.py maclock-2027.dts; do
+  curl -fL -o "$f" "https://raw.githubusercontent.com/wr/macintosh-mini/main/maclock-build/$f"
+done
+sudo install -m755 mini_battery.py /usr/local/bin/
+sudo apt-get install -y device-tree-compiler
+dtc -q -I dts -O dtb -o maclock-2027.dtbo maclock-2027.dts
+sudo install -m644 maclock-2027.dtbo /boot/firmware/overlays/
+grep -v '^BOARD=' /etc/macintosh-mini.conf | sudo tee /etc/macintosh-mini.conf.new >/dev/null    # drop any line an install left
+echo BOARD=2027.01 | sudo tee -a /etc/macintosh-mini.conf.new
+sudo mv /etc/macintosh-mini.conf.new /etc/macintosh-mini.conf
+```
+
+Don't add the overlay to `config.txt`: `mini_board.py` loads it. If you wire a rev 2027.01 board to the Pi by hand, fit the three resistors its interposer has (2.2 kΩ from GPIO 10 and from GPIO 11 to 3.3 V, 10 kΩ from GPIO 27 to 3.3 V). The Pi's own pull-ups are left on as well, but they are much weaker and haven't been tried on this bus.
+
+None of this has run on a rev 2027.01 board yet. None had been built when it was written, and the board's own files are not on `main` yet: [`maclock-pcb/`](../maclock-pcb/) is still rev 2026.11.
+
 ---
 
 ## 3. Systemd services
@@ -139,6 +181,19 @@ sudo install -m644 button-handler.service     /etc/systemd/system/button-handler
 
 sudo systemctl daemon-reload
 sudo systemctl enable --now brightness-control button-handler
+```
+
+For a rev 2027.01 main board, add [`mini-board.service`](./mini-board.service) and [`mini-battery.service`](./mini-battery.service) the same way and switch them on. Leave them off on any other board (the installer does); switched on there by mistake, each still does nothing unless the settings say `BOARD=2027.01`:
+
+```bash
+for f in mini-board.service mini-battery.service; do
+  curl -fL -o "$f" "https://raw.githubusercontent.com/wr/macintosh-mini/main/maclock-build/$f"
+  sudo install -m644 "$f" "/etc/systemd/system/$f"
+done
+sudo systemctl daemon-reload
+sudo systemctl stop brightness-control button-handler    # they hold the pins the input chip's bus needs
+sudo systemctl enable --now mini-board mini-battery
+sudo systemctl start brightness-control button-handler
 ```
 
 ### Night dimming (optional)

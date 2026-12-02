@@ -83,6 +83,20 @@ open the display. Reading the whole window costs 45 ms on a Zero 2 W; the memory
   builds it.
 - The earlier boards that were built and sold say rev 2026.09 on the silk (`fad641b`). Anything
   about those boards means 2026.09, even where it says "2026.10": rev 2026.10 was never built.
+- Rev 2027.01 (one board for the Pi and ESP32-P4 builds, with an input chip and a battery gauge
+  on I²C) is not on `main`: it isn't built or tested. Its Pi software is, and has never run on
+  one. GPIO 10, 11 and 27 mean different things on the two: the dial and a button up to 2026.11,
+  SDA, SCL and INT on 2027.01. The software is told which board a Mac has and never guesses:
+  the installer asks on a new install and records `BOARD=<rev>` in `/etc/macintosh-mini.conf`
+  (2026.02, 2026.05, 2026.09 and 2026.11 are the released boards; no line means one of them).
+  It must not work the board out from the pins: the screen's touch controller shares GPIO 10
+  and 11, and the input chip holds INT low while the Mac is off. Only
+  `BOARD=2027.01` runs `mini_board.py` and loads `maclock-2027.dts`, which never goes in
+  `config.txt`; the installer switches that board's two services on there and off everywhere
+  else. On that board the helpers never use the Pi's pins: read as the old power button, INT
+  would shut the Mac down. The line is read in two places (`mini_board.setting()` and
+  `installed_board` in `setup.sh`); keep them the same, and have anything new ask
+  `mini_board.py` rather than read the line itself.
 
 ## KiCad
 Three tools, three jobs:
@@ -166,7 +180,7 @@ Anything an owner sees or hears on a Mini gets tried on a real Pi before it's ca
 ## Layout
 ```
 setup.sh            the installer (curl | bash from main)
-maclock-build/      Pi helpers it installs (buttons, brightness, Wi-Fi setup and the Settings web page, the link to Mac OS) and their tests
+maclock-build/      Pi helpers it installs (buttons, brightness, which main board is fitted, Wi-Fi setup and the Settings web page, the link to Mac OS) and their tests
 emulators/          emulator notes and the startup chimes
 maclock-pcb/        breakout board (KiCad 10)
 maclock-interposer/ GPIO interposer between the Pi and the screen (KiCad 10)

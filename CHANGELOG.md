@@ -3,6 +3,10 @@
 Notable changes to the macintosh-mini installer (`setup.sh`). Re-running on an
 existing Pi shows the entries added since the installed version.
 
+## [1.16.0] - 2026-12-01
+- A new install asks which main board your Mac has. The revision is printed on the board. Updating doesn't ask.
+- To set it later, run the installer and pick Edit settings, then Main board.
+
 ## [1.15.0] - 2026-12-01
 - Your Mac's web page can ask for a password. The installer offers to set one when you turn the web page on, and you can set, change or turn it off any time: open Settings on the page and click Set… beside Web page password.
 - Forgot it? Turn it off in Maclock Setup on the Mac, or hold the left button for 10 seconds, which also starts Wi-Fi setup again.

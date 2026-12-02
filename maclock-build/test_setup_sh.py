@@ -11,6 +11,7 @@ commands on PATH where they'd touch the system.
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -876,6 +877,273 @@ class WebPages(unittest.TestCase):
         self.assertEqual(r.stdout, 'returned 1\n', r.stderr)
         self.assertEqual((tmp / 'sudo.log').read_text(), 'install -d /usr/local/lib/mac-setup\n')
         self.assertEqual([p.name for p in tmp.iterdir() if p.name.startswith('tmp.')], [])
+
+
+
+class BoardSetting(unittest.TestCase):
+    """BOARD records which main board the owner says the Mac has. The
+    installer asks on a new install and never works it out for itself."""
+
+    def choice(self, flag, recorded, had_maclock):
+        script = (function('valid_board') + function('board_choice')
+                  + f'board_choice "{flag}" "{recorded}" "{had_maclock}"\n')
+        r = subprocess.run(['bash', '-euo', 'pipefail', '-c', script],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip()
+
+    def test_new_install_asks(self):
+        self.assertEqual(self.choice('', '', 0), 'ask')
+        self.assertEqual(self.choice('', '', ''), 'ask')
+
+    def test_a_mac_already_set_up_is_not_asked_and_gets_no_record(self):
+        # Set up before the question existed: any of the boards then on sale,
+        # all of which read the dial on the same pins.
+        self.assertEqual(self.choice('', '', 1), '')
+
+    def test_what_is_recorded_is_kept(self):
+        for rev in ('2026.02', '2026.05', '2026.09', '2026.11', '2027.01'):
+            for had in (0, 1):
+                self.assertEqual(self.choice('', rev, had), rev)
+
+    def test_the_flag_or_an_edit_wins(self):
+        self.assertEqual(self.choice('2027.01', '2026.11', 1), '2027.01')
+        self.assertEqual(self.choice('2026.09', '', 0), '2026.09')
+
+    def test_a_record_that_names_no_board_counts_as_none(self):
+        for junk in ('auto', '2026.06', '2026.10', '2027'):
+            self.assertEqual(self.choice('', junk, 1), '', junk)
+            self.assertEqual(self.choice('', junk, 0), 'ask', junk)
+
+    def test_boards_the_installer_accepts(self):
+        script = function('valid_board') + (
+            'for b in 2026.02 2026.05 2026.09 2026.11 2027.01 2026.06 2026.10 auto ""; do '
+            'valid_board "$b" && echo "yes:$b" || echo "no:$b"; done\n')
+        r = subprocess.run(['bash', '-c', script], capture_output=True, text=True)
+        self.assertEqual(r.stdout.split(), [
+            'yes:2026.02', 'yes:2026.05', 'yes:2026.09', 'yes:2026.11', 'yes:2027.01',
+            'no:2026.06', 'no:2026.10', 'no:auto', 'no:'])
+        self.assertIn('--board)         BOARD=$2; shift 2 ;;', SETUP)
+
+    def test_the_question_offers_the_released_boards(self):
+        fn = function('pick_board')
+        for rev in ('2026.11', '2026.09', '2026.05', '2026.02'):
+            self.assertIn(f'"rev {rev}" ""', fn)
+        # Not out yet: offered only on a Mac that has been given it.
+        self.assertIn('[[ $cur == 2027.01 || ${INSTALLED_BOARD:-} == 2027.01 ]] '
+                      '&& rows+=("rev 2027.01" "")', fn)
+
+    def test_the_installer_reads_the_line_as_the_helpers_do(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import mini_board
+        tmp = Path(tempfile.mkdtemp())
+        conf = tmp / 'conf'
+        for text in ('BOARD=2027.01\n', 'BOARD=2027.01 \n', 'BOARD=2027.01\r\n',
+                     'BOARD=2026.11\nBOARD=2027.01\n', 'BOARD=2027.01\nBOARD=2026.11\n',
+                     'BOARD=2026.09\n', 'VERSION=1.15.0\n', 'XBOARD=2027.01\n', '',
+                     'BOARD=\t2027.01\v\f\n', 'BOARD=2027.010\n',
+                     # a non-breaking space is not white space to either
+                     'BOARD=2027.01\u00a0\n', 'BOARD=\u00a02026.11\n',
+                     # bytes that aren't text, on another line and on this one
+                     b'# caf\xe9\nBOARD=2026.11\n', b'BOARD=2027.01\nNOTE=\xff\n',
+                     b'BOARD=2027.01\xff\n'):
+            if isinstance(text, bytes):
+                conf.write_bytes(text)
+            else:
+                conf.write_text(text, encoding='utf-8')
+            script = function('installed_board') + f'installed_board {conf}\n'
+            r = subprocess.run(['bash', '-euo', 'pipefail', '-c', script],
+                               capture_output=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            # What the installer does with it next (valid_board): a value
+            # that names no board counts as none.
+            got = r.stdout.decode('latin-1')
+            self.assertEqual(got if got in mini_board.BOARDS else None,
+                             mini_board.setting(str(conf)), repr(text))
+            if got not in mini_board.BOARDS:
+                self.assertNotEqual(got.strip(), '2027.01', repr(text))
+        conf.unlink()
+        script = function('installed_board') + f'installed_board {conf}; echo "[$?]"\n'
+        r = subprocess.run(['bash', '-euo', 'pipefail', '-c', script],
+                           capture_output=True, text=True)
+        self.assertEqual(r.stdout, '[0]\n')      # no settings file yet: no board
+
+    def test_board_flag_on_a_run_that_leaves_the_hardware_alone(self):
+        def needs(flag, recorded, had):
+            script = (function('board_change_needs_hardware')
+                      + f'board_change_needs_hardware "{flag}" "{recorded}" "{had}" '
+                      '&& echo yes || echo no\n')
+            return subprocess.run(['bash', '-c', script], capture_output=True,
+                                  text=True).stdout.strip()
+        # To or from rev 2027.01 on a Mac whose hardware is set up: not
+        # recorded without the step that switches its services over.
+        self.assertEqual(needs('2027.01', '2026.11', 1), 'yes')
+        self.assertEqual(needs('2026.11', '2027.01', 1), 'yes')
+        self.assertEqual(needs('2027.01', '', 1), 'yes')
+        # Among the boards that share the Pi's pins, or a first record of
+        # one: nothing to switch over, so it is just recorded.
+        self.assertEqual(needs('2026.11', '', 1), 'no')
+        self.assertEqual(needs('2026.09', '2026.11', 1), 'no')
+        self.assertEqual(needs('2026.11', 'auto', 1), 'no')
+        # No flag, the same board, or no hardware yet: nothing to do.
+        self.assertEqual(needs('', '2026.11', 1), 'no')
+        self.assertEqual(needs('', '2027.01', 1), 'no')
+        self.assertEqual(needs('2027.01', '2027.01', 1), 'no')
+        self.assertEqual(needs('2027.01', '', 0), 'no')
+        self.assertIn('board_change_needs_hardware "$BOARD" "$INSTALLED_BOARD" '
+                      '"${INSTALLED_MACLOCK:-0}" \\\n    && die', SETUP)
+
+    def helpers_install(self, board, overlay_loaded=False, everything=False):
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / 'bin').mkdir()
+        (tmp / 'bin' / 'curl').write_text(
+            '#!/bin/bash\nwhile [ $# -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done\n'
+            'echo x > "$out"\n')
+        if overlay_loaded is True:
+            overlay_loaded = '0:  dtoverlay=maclock-2027'
+        listing = f"printf '%s\\n' '{overlay_loaded}'" if overlay_loaded else ':'
+        (tmp / 'bin' / 'sudo').write_text(
+            f'#!/bin/bash\necho "$@" >> {tmp}/sudo.log\n'
+            f'[ "$1 $2" = "dtoverlay -l" ] && {listing}\nexit 0\n')
+        for f in ('curl', 'sudo'):
+            (tmp / 'bin' / f).chmod(0o755)
+        script = (function('install_gpio_helpers')
+                  + 'write_board_setting() { :; }\nwrite_night_conf() { :; }\n'
+                  f'REPO_RAW=https://example.invalid\nBOARD={board}\n'
+                  'install_gpio_helpers; echo "returned $?"\n')
+        r = subprocess.run(['bash', '-c', script], capture_output=True, text=True,
+                           env={'PATH': f'{tmp}/bin:{os.environ["PATH"]}', 'HOME': str(tmp)})
+        self.assertEqual(r.stdout, 'returned 0\n', r.stderr)
+        return [l for l in (tmp / 'sudo.log').read_text().splitlines()
+                if everything or l.startswith('systemctl')]
+
+    def test_leaving_2027_01_takes_its_overlay_away(self):
+        # It holds GPIO 10, 11 and 27, which the helpers go back to.
+        got = self.helpers_install('2026.11', overlay_loaded=True, everything=True)
+        stop = got.index('systemctl stop brightness-control.service button-handler.service')
+        gone = got.index('dtoverlay -r maclock-2027')
+        back = got.index('systemctl restart brightness-control.service button-handler.service')
+        self.assertLess(got.index('systemctl disable --now mini-board.service mini-battery.service'), stop)
+        self.assertLess(stop, gone)
+        self.assertLess(gone, back)
+
+    def test_the_overlay_check_is_not_a_pipe_into_grep(self):
+        # Under pipefail, `list | grep -q` can fail on a match.
+        fn = function('install_gpio_helpers')
+        self.assertNotIn('| grep', fn)
+        self.assertIn('loaded=$(sudo dtoverlay -l 2>/dev/null || true)', fn)
+        # ...and it still finds it among other overlays.
+        got = self.helpers_install('2026.11', everything=True,
+                                   overlay_loaded='0:  dtoverlay=maclock-2027\n1:  dtoverlay=other')
+        self.assertIn('dtoverlay -r maclock-2027', got)
+
+    def test_no_overlay_loaded_means_nothing_is_stopped_or_removed(self):
+        # Every Mac that never had the 2027.01 board: the update leaves the
+        # helpers running until their own restart.
+        got = self.helpers_install('2026.11', everything=True)
+        self.assertNotIn('dtoverlay -r maclock-2027', got)
+        self.assertFalse([l for l in got if l.startswith('systemctl stop')])
+
+    def test_the_2027_01_services_are_switched_on_only_for_that_board(self):
+        for board in ('', '2026.02', '2026.05', '2026.09', '2026.11'):
+            got = self.helpers_install(board)
+            self.assertIn('systemctl disable --now mini-board.service mini-battery.service', got)
+            for line in got:
+                if 'mini-b' in line:
+                    self.assertTrue(line.startswith('systemctl disable'), (board, line))
+        got = self.helpers_install('2027.01')
+        self.assertIn('systemctl enable mini-board.service mini-battery.service', got)
+        # The helpers let go of the pins, then the start-up step, then they
+        # start again and find its answer.
+        self.assertLess(got.index('systemctl stop brightness-control.service button-handler.service'),
+                        got.index('systemctl restart mini-board.service'))
+        self.assertLess(got.index('systemctl restart mini-board.service'),
+                        got.index('systemctl restart brightness-control.service button-handler.service'))
+        self.assertIn('systemctl restart mini-battery.service', got)
+        self.assertNotIn('systemctl disable --now mini-board.service mini-battery.service', got)
+
+    def test_the_helpers_agree_on_the_boards(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import mini_board
+        self.assertEqual(sorted(mini_board.BOARDS),
+                         ['2026.02', '2026.05', '2026.09', '2026.11', '2027.01'])
+
+    def run_with_sudo(self, script, state_text):
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / 'bin').mkdir()
+        (tmp / 'bin' / 'sudo').write_text('#!/bin/bash\nexec "$@"\n')
+        (tmp / 'bin' / 'sudo').chmod(0o755)
+        state = tmp / 'macintosh-mini.conf'
+        if state_text is not None:
+            state.write_text(state_text)
+        r = subprocess.run(['bash', '-euo', 'pipefail', '-c', f'INSTALL_STATE={state}\n' + script],
+                           capture_output=True, text=True,
+                           env={'PATH': f'{tmp}/bin:{os.environ["PATH"]}'})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return state.read_text()
+
+    def test_written_before_any_helper_file_lands(self):
+        # An install that stops partway must still know the owner's answer
+        # on the next run, which would not ask again.
+        fn = function('install_gpio_helpers')
+        self.assertLess(fn.index('write_board_setting'), fn.index('curl '))
+        self.assertLess(fn.index('write_board_setting'), fn.index('sudo install'))
+
+    def test_written_before_the_helpers_start(self):
+        fn = function('install_gpio_helpers')
+        self.assertLess(fn.index('write_board_setting'),
+                        fn.index('systemctl restart mini-board.service'))
+
+    def write(self, board, state_text):
+        script = function('write_board_setting') + f'BOARD={board}\nwrite_board_setting\n'
+        return self.run_with_sudo(script, state_text)
+
+    def test_line_added(self):
+        self.assertEqual(self.write('2026.11', 'VERSION=1.13.0\nMACLOCK=1\n'),
+                         'VERSION=1.13.0\nMACLOCK=1\nBOARD=2026.11\n')
+
+    def test_line_replaced_not_repeated(self):
+        self.assertEqual(self.write('2027.01', 'BOARD=2026.11\nVERSION=1.15.0\n'),
+                         'VERSION=1.15.0\nBOARD=2027.01\n')
+
+    def test_line_written_on_a_fresh_card(self):
+        self.assertEqual(self.write('2026.09', None), 'BOARD=2026.09\n')
+
+    def test_no_board_recorded_means_no_line_and_clears_a_stale_one(self):
+        self.assertEqual(self.write('', 'VERSION=1.14.0\nBOARD=auto\n'), 'VERSION=1.14.0\n')
+
+    RECORD = ('VERSION=9.9.9\nINSTALLED_EMULATOR=basilisk\nINSTALLED_MACLOCK=1\n'
+              'INSTALL_BASILISK=0\nINSTALL_SHEEPSHAVER=0\nINSTALL_MACLOCK=1\n'
+              'PERF=1\nBLUETOOTH=0\nAUDIO_GATE=0\nWEB_PAGE=1\nBOARD={board}\n'
+              'record_install\n')
+
+    def record(self, board):
+        script = function('record_install') + self.RECORD.format(board=board)
+        return self.run_with_sudo(script, 'VERSION=1.0.0\nBOARD=stale\n')
+
+    def test_recording_the_install_keeps_the_line(self):
+        text = self.record('2026.11')
+        self.assertTrue(text.startswith('VERSION=9.9.9\n'))
+        self.assertTrue(text.endswith('BOARD=2026.11\n'))
+        self.assertEqual(text.count('BOARD='), 1)
+
+    def test_no_line_when_none_is_recorded(self):
+        self.assertNotIn('BOARD', self.record(''))
+
+    def test_the_record_is_written_in_one_go(self):
+        # Never the file without its BOARD line, even for a moment: a new
+        # file, whole, takes the old one's place.
+        fn = function('record_install')
+        self.assertNotIn('tee -a', fn)
+        self.assertNotIn('tee "$INSTALL_STATE"', fn)
+        self.assertEqual(fn.count('sudo tee "$INSTALL_STATE.new"'), 1)
+        self.assertIn('sudo mv "$INSTALL_STATE.new" "$INSTALL_STATE"', fn)
+        self.assertLess(fn.index("printf 'BOARD=%s"), fn.index('sudo tee'))
+
+    def test_overlay_is_compiled_but_never_put_in_config_txt(self):
+        self.assertIn('compile_overlay maclock-2027', SETUP)
+        self.assertNotIn('dtoverlay=maclock-2027', SETUP)
+
 
 if __name__ == '__main__':
     unittest.main()

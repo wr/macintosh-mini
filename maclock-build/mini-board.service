@@ -1,0 +1,27 @@
+[Unit]
+Description=Macintosh Mini: set up the rev 2027.01 main board's input chip
+# Only for a Mac whose settings say it has that board. The installer enables
+# it there and nowhere else, and nothing else pulls it in, so on every other
+# board it never starts. brightness-control starts before sysinit.target and so
+# may this, but nothing waits on it except the two helpers named here:
+# brightness_control.py lights the screen first and then asks for its answer.
+DefaultDependencies=no
+After=local-fs.target systemd-udevd.service sys-kernel-config.mount
+# It loads an overlay, which needs configfs mounted.
+Wants=sys-kernel-config.mount
+Before=button-handler.service mini-battery.service shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# The installer only enables this unit on that board. mini_board.py reads the
+# settings itself and does nothing on any other, so the BOARD line has one
+# reader here, not a second one in shell that could disagree with it.
+ExecStart=/usr/bin/python3 /usr/local/bin/mini_board.py
+# Room for the 10 s it gives the chip's driver (CHIP_WAIT_S in mini_board.py).
+# The helpers give up on it after 30 s (ANSWER_WAIT_S), which must be longer.
+TimeoutStartSec=25
+
+[Install]
+WantedBy=sysinit.target

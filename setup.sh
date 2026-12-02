@@ -51,6 +51,10 @@
 #                       and disks in a browser. Wi-Fi setup from a phone works
 #                       either way (default: prompt, on; an update keeps what's
 #                       installed, and asks if nothing was ever chosen)
+#   --board <rev>       which main board the Mac has, as printed on it:
+#                       2026.02, 2026.05, 2026.09, 2026.11 or 2027.01
+#                       (default: prompt on a new install; an update keeps
+#                       what's recorded)
 #   --branch <name>     fetch the helper files from a branch other than main
 #   --hotspot-setup     prepare this Mac for someone else, who sets up Wi-Fi from
 #                       a phone instead of a network saved on the card. Installs
@@ -71,7 +75,7 @@ set -euo pipefail
 
 REPO_BRANCH="main"   # --branch: test an unmerged branch on a real Pi
 REPO_RAW="https://raw.githubusercontent.com/wr/macintosh-mini/$REPO_BRANCH"
-VERSION="1.15.0"
+VERSION="1.16.0"
 
 # SheepShaver paths (DISK_IMAGE is auto-discovered or set via --disk)
 DISK_IMAGE=""
@@ -627,6 +631,7 @@ NIGHT_LEVEL=""     # how dim, 0-100; 0 turns the screen off ("" = prompt or keep
 TIMEZONE=""        # Area/City to set; the night schedule needs a real one
 NIGHT_CONF=/etc/default/brightness-control
 AUDIO_GATE=""      # speaker auto-mute: "" = prompt (an update keeps the installed choice), 1 = on, 0 = off
+BOARD=""           # the main board's revision: "" = prompt on a new install (an update keeps what this Mac has)
 WEB_PASSWORD=""    # a password for the web page, typed when the owner turns the page on (pick_web_password); never a flag
 WEB_PAGE=""        # the Mac's web page: "" = prompt (an update keeps the installed choice, and asks if there is none), 1 = on, 0 = off
 HOTSPOT_SETUP=0   # 1 = --hotspot-setup: prepare the Mac for phone setup
@@ -664,6 +669,7 @@ while [[ $# -gt 0 ]]; do
     --no-auto-mute)  AUDIO_GATE=0; shift ;;
     --web-page)      WEB_PAGE=1; shift ;;
     --no-web-page)   WEB_PAGE=0; shift ;;
+    --board)         BOARD=$2; shift 2 ;;
     --hotspot-setup) HOTSPOT_SETUP=1; shift ;;
     --branch)        REPO_BRANCH=$2; REPO_RAW="https://raw.githubusercontent.com/wr/macintosh-mini/$REPO_BRANCH"; shift 2 ;;
     --debug)         DEBUG=1; shift ;;
@@ -671,6 +677,18 @@ while [[ $# -gt 0 ]]; do
     *) die "Unknown option: $1" ;;
   esac
 done
+
+# The main boards, by the revision printed on them. Up to 2026.11 the dial and
+# buttons are on the Pi's own pins; rev 2027.01 reads them through an input
+# chip (maclock-build/mini_board.py). The installer asks and never guesses.
+valid_board() {
+  case $1 in
+    2026.02|2026.05|2026.09|2026.11|2027.01) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+[[ -z $BOARD ]] || valid_board "$BOARD" \
+  || die "--board takes 2026.02, 2026.05, 2026.09, 2026.11 or 2027.01, not '$BOARD'"
 
 NIGHT_CLOCK='([01][0-9]|2[0-3]):[0-5][0-9]'
 [[ -z $NIGHT_FROM || $NIGHT_FROM =~ ^(sunset|$NIGHT_CLOCK)$ ]] \
@@ -732,6 +750,13 @@ INSTALLED_AUDIO_GATE=$(state_get AUDIO_GATE)
 # Empty on installs before 1.14.0: 1.13.0 gave every Mac the web page without
 # asking, so the update asks rather than keep or drop it unasked.
 INSTALLED_WEB_PAGE=$(state_get WEB_PAGE)
+# The last BOARD line, with any white space taken out: setting() in
+# mini_board.py reads the file the same way. Byte by byte (LC_ALL=C), as it
+# does, so a stray byte elsewhere in the file changes nothing.
+installed_board() {
+  { LC_ALL=C sed -n 's/^BOARD=//p' "$1" | tail -n 1 | LC_ALL=C tr -d '[:space:]'; } 2>/dev/null || true
+}
+INSTALLED_BOARD=$(installed_board "$INSTALL_STATE")
 # 1.10.0 put the audio gate on every Mac with the Maclock hardware and recorded
 # nothing, so go by whether it's switched on.
 [[ -z $INSTALLED_AUDIO_GATE ]] && systemctl is-enabled --quiet audio-gate.service 2>/dev/null \
@@ -1197,6 +1222,23 @@ Edit settings and even control your emulated Mac remotely, from your computer on
   esac
 }
 
+# Which main board the Mac has. Asked on a new install; an update keeps what
+# this Mac has and can change it under Edit settings. The released boards are
+# offered; rev 2027.01 isn't out yet, so it shows only on a Mac that has been
+# given it with --board, then or before. Sets BOARD; $1 = the current choice,
+# if any.
+pick_board() {
+  local cur=${1:-} pick rows=()
+  [[ $cur == 2027.01 || ${INSTALLED_BOARD:-} == 2027.01 ]] && rows+=("rev 2027.01" "")
+  rows+=("rev 2026.11" "" "rev 2026.09" "" "rev 2026.05" "" "rev 2026.02" "")
+  valid_board "$cur" || cur=2026.11
+  pick=$(wt_menu "Main board" \
+    "Which main board does this Mac have?
+The revision is printed on the board, next to its name." \
+    "rev $cur" $(( ${#rows[@]} / 2 )) "${rows[@]}") || return 1
+  BOARD=${pick#rev }
+}
+
 # The web page's password (maclock-build/web_auth.py), offered whenever the
 # owner turns the page on: without one, anyone on their Wi-Fi can open it. It
 # can also be set, changed and turned off on the page itself. Sets
@@ -1256,10 +1298,10 @@ Without one, anyone on your Wi-Fi can open it."
 # The settings editor. $1 = the emulator's prefs, or "" on a hardware-only
 # install; $2 = 1 for Basilisk II. Select edits the highlighted setting; Back
 # returns to the previous menu. Emulator settings change in place at once;
-# Night dimming, Speaker auto-mute and Web page take effect when the install
-# runs.
+# Night dimming, Speaker auto-mute, Web page and Main board take effect when
+# the install runs.
 configure_existing() {
-  local prefs=$1 isb=$2 cur_disk cur_depth cur_chime cur_color cur_modelid cur_model cur_atalk cur_gate cur_web pick
+  local prefs=$1 isb=$2 cur_disk cur_depth cur_chime cur_color cur_modelid cur_model cur_atalk cur_gate cur_web cur_board pick
   local rows=()
   while true; do
     rows=()
@@ -1293,6 +1335,10 @@ configure_existing() {
         "${NIGHT_FROM:-$CUR_NIGHT_FROM}" "${NIGHT_UNTIL:-$CUR_NIGHT_UNTIL}" "${NIGHT_LEVEL:-$CUR_NIGHT_LEVEL}")")
       cur_gate=Off; [[ ${AUDIO_GATE:-${INSTALLED_AUDIO_GATE:-0}} == 1 ]] && cur_gate=On
       rows+=("Speaker auto-mute:" "$cur_gate")
+      cur_board=${BOARD:-$INSTALLED_BOARD}
+      if valid_board "$cur_board"; then cur_board="rev $cur_board"
+      else cur_board="Not chosen (rev 2026.11 or earlier)"; fi
+      rows+=("Main board:" "$cur_board")
     fi
     if [[ -n $prefs ]]; then
       case "${WEB_PAGE:-$INSTALLED_WEB_PAGE}" in
@@ -1313,6 +1359,8 @@ configure_existing() {
       "Night dimming:") pick_night                     || true ;;
       "Speaker auto-mute:")
         pick_audio_gate "${AUDIO_GATE:-${INSTALLED_AUDIO_GATE:-0}}" || true ;;
+      "Main board:")
+        pick_board "${BOARD:-$INSTALLED_BOARD}" || true ;;
       "Web page:")
         pick_web_page "${WEB_PAGE:-$INSTALLED_WEB_PAGE}" || true ;;
     esac
@@ -1393,6 +1441,42 @@ if [[ $INSTALL_MACLOCK -eq 1 && $UPDATE_MODE != quick ]]; then
 fi
 # An update keeps what this Mac has; anything else not asked above stays off.
 [[ -z $AUDIO_GATE ]] && AUDIO_GATE=${INSTALLED_AUDIO_GATE:-0}
+
+# The main board. A Mac that already has the Maclock hardware set up keeps
+# its board, and one set up before this was asked keeps having none recorded:
+# every board then on sale reads the dial on the same pins, which is what no
+# record means. Only a new install is asked. $1 = --board or an Edit settings
+# choice, $2 = what is recorded, $3 = 1 if the hardware was already set up.
+# Prints the board, "" for none recorded, or "ask".
+board_choice() {
+  if [[ -n $1 ]]; then echo "$1"
+  elif valid_board "$2"; then echo "$2"
+  elif [[ $3 == 1 ]]; then echo ""
+  else echo ask
+  fi
+}
+# True when --board ($1) moves a Mac whose hardware is already set up
+# ($3 = 1) to or from rev 2027.01, going by what is recorded ($2). Between
+# the other boards, or from no record to one of them, nothing needs switching
+# over: they all read the dial and buttons on the same pins.
+board_change_needs_hardware() {
+  [[ -n $1 && $1 != "$2" && $3 == 1 && ( $1 == 2027.01 || $2 == 2027.01 ) ]]
+}
+if [[ $INSTALL_MACLOCK -eq 1 ]]; then
+  BOARD=$(board_choice "$BOARD" "$INSTALLED_BOARD" "${INSTALLED_MACLOCK:-0}")
+  if [[ $BOARD == ask ]]; then
+    BOARD=""
+    pick_board "" || die "Cancelled"
+  fi
+else
+  # Going to or from rev 2027.01 means switching its services on or off and
+  # starting the helpers again, which is the hardware step's work. Recording
+  # that without it would leave the settings saying one thing and the Mac
+  # doing another.
+  board_change_needs_hardware "$BOARD" "$INSTALLED_BOARD" "${INSTALLED_MACLOCK:-0}" \
+    && die "--board $BOARD changes this Mac's main board (recorded: ${INSTALLED_BOARD:-none}). Add --maclock so the hardware set-up runs too."
+  BOARD=$(board_choice "$BOARD" "$INSTALLED_BOARD" 1)    # nothing to ask about
+fi
 
 # The web page comes with an emulator. An update keeps the owner's choice, and
 # asks when there isn't one: the Mac was last set up by a version that didn't
@@ -1799,6 +1883,12 @@ if [[ $INSTALL_MACLOCK -eq 1 ]]; then
     compile_overlay waveshare-28dpi-3b-4b-notouch
   run "[maclock] Compiling audio-pin overlay" \
     compile_overlay audremap-pin19
+  # For the rev 2027.01 main board. Only compiled here: mini_board.py loads it
+  # at start-up, and only on a Mac whose settings say it has that board. It
+  # must never go in config.txt: on the other boards its pins are the dial
+  # and a button.
+  run "[maclock] Compiling the rev 2027.01 board's overlay" \
+    compile_overlay maclock-2027
 
   patch_config() {
     local f=/boot/firmware/config.txt
@@ -1877,14 +1967,31 @@ LON=$lon
 EOF
   }
 
+  # mini_board.py and the helpers read BOARD from $INSTALL_STATE as soon as
+  # their services start, which is before the install is recorded, so put the
+  # line in place first. No board recorded means no line: an older line that
+  # names no board goes too.
+  write_board_setting() {
+    { grep -v '^BOARD=' "$INSTALL_STATE" 2>/dev/null || true
+      [[ -z $BOARD ]] || printf 'BOARD=%s\n' "$BOARD"
+    } | sudo tee "$INSTALL_STATE.new" >/dev/null || return $?
+    sudo mv "$INSTALL_STATE.new" "$INSTALL_STATE"
+  }
+
   install_gpio_helpers() {
+    # First, before any of this Mac's helper files exist: if the install stops
+    # partway, the next run finds the owner's answer and keeps it. Without it,
+    # that run would see brightness-control.service on disk, take this for a
+    # Mac that was already set up, and not ask.
+    write_board_setting || return $?
     curl -fL --retry 3 -o /tmp/night_schedule.py "$REPO_RAW/maclock-build/night_schedule.py" || return $?
     sudo install -m644 /tmp/night_schedule.py /usr/local/bin/night_schedule.py || return $?
-    for f in brightness_control.py button_handler.py; do
+    for f in mini_board.py mini_battery.py brightness_control.py button_handler.py; do
       curl -fL --retry 3 -o "/tmp/$f" "$REPO_RAW/maclock-build/$f" || return $?
       sudo install -m755 "/tmp/$f" "/usr/local/bin/$f" || return $?
     done
-    for f in brightness-control.service button-handler.service; do
+    for f in mini-board.service mini-battery.service \
+             brightness-control.service button-handler.service; do
       curl -fL --retry 3 -o "/tmp/$f" "$REPO_RAW/maclock-build/$f" || return $?
       sudo install -m644 "/tmp/$f" "/etc/systemd/system/$f" || return $?
     done
@@ -1893,8 +2000,33 @@ EOF
     # reenable, not enable: the unit moved from multi-user.target to
     # sysinit.target, and plain enable only adds the new symlink.
     sudo systemctl reenable brightness-control.service button-handler.service
+    # The input chip's start-up step and the battery helper are for the rev
+    # 2027.01 board alone. Anywhere else they are left switched off, so they
+    # never start and never show in the log.
+    if [[ $BOARD == 2027.01 ]]; then
+      sudo systemctl enable mini-board.service mini-battery.service
+      # The helpers let go first: on a Mac just moved to this board they
+      # still hold the Pi's pins, which the input chip's overlay needs.
+      sudo systemctl stop brightness-control.service button-handler.service 2>/dev/null || true
+      # Then this, before they start again: they wait for its answer.
+      sudo systemctl restart mini-board.service
+    else
+      sudo systemctl disable --now mini-board.service mini-battery.service 2>/dev/null || true
+      # A Mac just moved off rev 2027.01 still has that board's overlay
+      # loaded, and it holds the pins the helpers are about to go back to.
+      # They let go of the input chip first, then the overlay goes.
+      # Listed first, then looked at: piped into grep -q under pipefail, a
+      # match can count as a failure when grep leaves before the list ends.
+      local loaded
+      loaded=$(sudo dtoverlay -l 2>/dev/null || true)
+      if [[ $loaded == *maclock-2027* ]]; then
+        sudo systemctl stop brightness-control.service button-handler.service 2>/dev/null || true
+        sudo dtoverlay -r maclock-2027 2>/dev/null || true
+      fi
+    fi
     # restart, not start: on an update the old script is still running
     sudo systemctl restart brightness-control.service button-handler.service
+    [[ $BOARD != 2027.01 ]] || sudo systemctl restart mini-battery.service
   }
 
   run "[maclock] Installing GPIO helpers + systemd units" install_gpio_helpers
@@ -2535,9 +2667,14 @@ record_install() {
   [[ $INSTALL_BASILISK -eq 1 ]] && emulator=basilisk
   [[ $INSTALL_SHEEPSHAVER -eq 1 ]] && emulator=sheepshaver
   [[ $INSTALL_MACLOCK -eq 1 ]] && maclock=1
-  printf 'VERSION=%s\nMACLOCK=%s\nEMULATOR=%s\nPERF=%s\nBLUETOOTH=%s\nAUDIO_GATE=%s\nWEB_PAGE=%s\n' \
-    "$VERSION" "$maclock" "$emulator" "${PERF:-0}" "$BLUETOOTH" "$AUDIO_GATE" "$WEB_PAGE" \
-    | sudo tee "$INSTALL_STATE" >/dev/null
+  # Written whole to a new file that then takes the old one's place: the
+  # helpers read BOARD from here, and a file cut short would lose it. The
+  # main board's line is there only if one is recorded (see board_choice).
+  { printf 'VERSION=%s\nMACLOCK=%s\nEMULATOR=%s\nPERF=%s\nBLUETOOTH=%s\nAUDIO_GATE=%s\nWEB_PAGE=%s\n' \
+      "$VERSION" "$maclock" "$emulator" "${PERF:-0}" "$BLUETOOTH" "$AUDIO_GATE" "$WEB_PAGE"
+    [[ -z $BOARD ]] || printf 'BOARD=%s\n' "$BOARD"
+  } | sudo tee "$INSTALL_STATE.new" >/dev/null || return $?
+  sudo mv "$INSTALL_STATE.new" "$INSTALL_STATE"
 }
 run "Recording the install" record_install
 

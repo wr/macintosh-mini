@@ -1,0 +1,16 @@
+[Unit]
+Description=Macintosh Mini: battery level (rev 2027.01 main board)
+# After, not Wants: on a board without the input chip neither may start.
+After=mini-board.service
+
+[Service]
+Type=simple
+# Only a rev 2027.01 board has a gauge. The installer enables this there and
+# nowhere else; on any other board mini_battery.py asks mini_board.py, says
+# there is no gauge and stops.
+ExecStart=/usr/bin/python3 /usr/local/bin/mini_battery.py
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
