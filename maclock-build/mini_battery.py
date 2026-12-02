@@ -18,8 +18,11 @@
 # float with no charger plugged in, so charging=0 and full=0 means unplugged.
 # The file is there only while this is running: no file, no reading.
 #
-# This only reads. The gauge's settings are mini_board.py's business, and its
-# MODE register (EnSleep) is never written by anything.
+# This reads. The gauge's one setting is mini_board.py's business: it is set
+# at start-up, and checked here on every pass through mini_board.py's own
+# function, because the gauge forgets it if the battery is unplugged and put
+# back while the Pi runs from its own USB. Its MODE register (EnSleep) is
+# never written by anything.
 #
 # Only a rev 2027.01 board has a gauge. The installer switches
 # mini-battery.service on for that board alone; started on any other, by
@@ -86,6 +89,20 @@ def read_charger(lg, chip):
         return None
 
 
+def keep_vreset(lg, bus):
+    """Put the gauge's VRESET back if it has gone to its default, which is
+    what happens when the battery is unplugged and plugged in again. A gauge
+    that doesn't answer is left for the next pass."""
+    try:
+        if mini_board.set_vreset(lg, bus):
+            log("mini-battery: the gauge had lost its setting (was the "
+                "battery unplugged?): set again")
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def format_state(gauge, charger):
     lines = []
     if gauge is not None:
@@ -132,6 +149,7 @@ def main():
     last = None
     try:
         while True:
+            keep_vreset(lgpio, bus)
             text = format_state(read_gauge(lgpio, bus),
                                 read_charger(lgpio, chip))
             if text != last:

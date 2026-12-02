@@ -291,7 +291,8 @@ def vreset_bytes(high, low):
 
 def set_vreset(lg, bus):
     """Lower the gauge's VRESET to 2.5 V. Touches nothing else: MODE, and its
-    EnSleep bit, are never written."""
+    EnSleep bit, are never written. Returns True if it had to be written,
+    False if it was already right."""
     h = lg.i2c_open(bus, GAUGE_ADDR)
     try:
         count, data = lg.i2c_read_i2c_block_data(h, VRESET_REG, 2)
@@ -300,6 +301,7 @@ def set_vreset(lg, bus):
         new = vreset_bytes(data[0], data[1])
         if new is not None:
             lg.i2c_write_i2c_block_data(h, VRESET_REG, new)
+        return new is not None
     finally:
         lg.i2c_close(h)
 

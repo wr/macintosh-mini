@@ -975,14 +975,20 @@ class BoardSetting(unittest.TestCase):
                       '&& echo yes || echo no\n')
             return subprocess.run(['bash', '-c', script], capture_output=True,
                                   text=True).stdout.strip()
-        # A different board on a Mac whose hardware is set up: not recorded
-        # without the step that switches its services over.
+        # To or from rev 2027.01 on a Mac whose hardware is set up: not
+        # recorded without the step that switches its services over.
         self.assertEqual(needs('2027.01', '2026.11', 1), 'yes')
         self.assertEqual(needs('2026.11', '2027.01', 1), 'yes')
-        self.assertEqual(needs('2026.11', '', 1), 'yes')
+        self.assertEqual(needs('2027.01', '', 1), 'yes')
+        # Among the boards that share the Pi's pins, or a first record of
+        # one: nothing to switch over, so it is just recorded.
+        self.assertEqual(needs('2026.11', '', 1), 'no')
+        self.assertEqual(needs('2026.09', '2026.11', 1), 'no')
+        self.assertEqual(needs('2026.11', 'auto', 1), 'no')
         # No flag, the same board, or no hardware yet: nothing to do.
         self.assertEqual(needs('', '2026.11', 1), 'no')
-        self.assertEqual(needs('2026.11', '2026.11', 1), 'no')
+        self.assertEqual(needs('', '2027.01', 1), 'no')
+        self.assertEqual(needs('2027.01', '2027.01', 1), 'no')
         self.assertEqual(needs('2027.01', '', 0), 'no')
         self.assertIn('board_change_needs_hardware "$BOARD" "$INSTALLED_BOARD" '
                       '"${INSTALLED_MACLOCK:-0}" \\\n    && die', SETUP)
@@ -993,7 +999,9 @@ class BoardSetting(unittest.TestCase):
         (tmp / 'bin' / 'curl').write_text(
             '#!/bin/bash\nwhile [ $# -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done\n'
             'echo x > "$out"\n')
-        listing = 'echo "0:  dtoverlay=maclock-2027"' if overlay_loaded else ':'
+        if overlay_loaded is True:
+            overlay_loaded = '0:  dtoverlay=maclock-2027'
+        listing = f"printf '%s\\n' '{overlay_loaded}'" if overlay_loaded else ':'
         (tmp / 'bin' / 'sudo').write_text(
             f'#!/bin/bash\necho "$@" >> {tmp}/sudo.log\n'
             f'[ "$1 $2" = "dtoverlay -l" ] && {listing}\nexit 0\n')
@@ -1018,6 +1026,16 @@ class BoardSetting(unittest.TestCase):
         self.assertLess(got.index('systemctl disable --now mini-board.service mini-battery.service'), stop)
         self.assertLess(stop, gone)
         self.assertLess(gone, back)
+
+    def test_the_overlay_check_is_not_a_pipe_into_grep(self):
+        # Under pipefail, `list | grep -q` can fail on a match.
+        fn = function('install_gpio_helpers')
+        self.assertNotIn('| grep', fn)
+        self.assertIn('loaded=$(sudo dtoverlay -l 2>/dev/null || true)', fn)
+        # ...and it still finds it among other overlays.
+        got = self.helpers_install('2026.11', everything=True,
+                                   overlay_loaded='0:  dtoverlay=maclock-2027\n1:  dtoverlay=other')
+        self.assertIn('dtoverlay -r maclock-2027', got)
 
     def test_no_overlay_loaded_means_nothing_is_stopped_or_removed(self):
         # Every Mac that never had the 2027.01 board: the update leaves the

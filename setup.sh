@@ -1455,11 +1455,12 @@ board_choice() {
   else echo ask
   fi
 }
-# True when --board ($1) names a board other than the recorded one ($2) on a
-# Mac whose hardware is already set up ($3 = 1), on a run that leaves the
-# hardware alone.
+# True when --board ($1) moves a Mac whose hardware is already set up
+# ($3 = 1) to or from rev 2027.01, going by what is recorded ($2). Between
+# the other boards, or from no record to one of them, nothing needs switching
+# over: they all read the dial and buttons on the same pins.
 board_change_needs_hardware() {
-  [[ -n $1 && $1 != "$2" && $3 == 1 ]]
+  [[ -n $1 && $1 != "$2" && $3 == 1 && ( $1 == 2027.01 || $2 == 2027.01 ) ]]
 }
 if [[ $INSTALL_MACLOCK -eq 1 ]]; then
   BOARD=$(board_choice "$BOARD" "$INSTALLED_BOARD" "${INSTALLED_MACLOCK:-0}")
@@ -1468,9 +1469,9 @@ if [[ $INSTALL_MACLOCK -eq 1 ]]; then
     pick_board "" || die "Cancelled"
   fi
 else
-  # Changing the board means switching its services on or off and starting
-  # the helpers again, which is the hardware step's work. Recording a new
-  # board without it would leave the settings saying one thing and the Mac
+  # Going to or from rev 2027.01 means switching its services on or off and
+  # starting the helpers again, which is the hardware step's work. Recording
+  # that without it would leave the settings saying one thing and the Mac
   # doing another.
   board_change_needs_hardware "$BOARD" "$INSTALLED_BOARD" "${INSTALLED_MACLOCK:-0}" \
     && die "--board $BOARD changes this Mac's main board (recorded: ${INSTALLED_BOARD:-none}). Add --maclock so the hardware set-up runs too."
@@ -2014,7 +2015,11 @@ EOF
       # A Mac just moved off rev 2027.01 still has that board's overlay
       # loaded, and it holds the pins the helpers are about to go back to.
       # They let go of the input chip first, then the overlay goes.
-      if sudo dtoverlay -l 2>/dev/null | grep -q maclock-2027; then
+      # Listed first, then looked at: piped into grep -q under pipefail, a
+      # match can count as a failure when grep leaves before the list ends.
+      local loaded
+      loaded=$(sudo dtoverlay -l 2>/dev/null || true)
+      if [[ $loaded == *maclock-2027* ]]; then
         sudo systemctl stop brightness-control.service button-handler.service 2>/dev/null || true
         sudo dtoverlay -r maclock-2027 2>/dev/null || true
       fi

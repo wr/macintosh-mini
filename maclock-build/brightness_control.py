@@ -432,6 +432,29 @@ def open_dial(lg, answer, board=mini_board, quiet=False):
     return NoDial(retry=True)
 
 
+def without_lost(dial):
+    """The dial, or no dial in its place if its input chip has stopped
+    answering: let go of the chip, say so, and have main look again later."""
+    if not dial.lost:
+        return dial
+    print(f"Input chip: {dial.error}: no dial for now", flush=True)
+    dial.close()
+    return NoDial(retry=True)
+
+
+def try_dial(lg, answer, board=mini_board, quiet=False):
+    """open_dial() for a later try, with a first read. A chip that opens
+    but can't be read yet is let go of and counts as no dial for now, so
+    nothing is announced as back until it really reads."""
+    dial = open_dial(lg, answer, board, quiet)
+    if dial.h is not None:
+        dial.read()
+        if dial.lost:
+            dial.close()
+            return NoDial(retry=True)
+    return dial
+
+
 def settled(board, now, asked_since, peek=mini_board.peek):
     """The board's answer, looked at again while it is still pending.
 
@@ -533,9 +556,8 @@ def main():
             if dial.lost:
                 # The input chip stopped answering. Carry on without a dial
                 # and look for it again later.
-                print(f"Input chip: {dial.error}: no dial for now", flush=True)
-                dial.close()
-                dial, h = NoDial(retry=True), None
+                dial = without_lost(dial)
+                h = None
                 accum = 0
                 next_dial_try = now + DIAL_RETRY_S
             if dial.h is None and dial.retry and now >= next_dial_try:
@@ -545,13 +567,10 @@ def main():
                     next_dial_try = now + DIAL_PENDING_S
                 else:
                     next_dial_try = now + DIAL_RETRY_S
-                    again = open_dial(lgpio, board, quiet=not was_pending)
-                    first = again.read() if again.h is not None else 0
-                    if again.lost:
-                        again.close()       # it opens but can't be read yet
-                    elif again.h is not None:
+                    again = try_dial(lgpio, board, quiet=not was_pending)
+                    if again.h is not None:
                         dial, h = again, again.h
-                        encoded = first
+                        encoded = again.last
                         accum = 0
                         if not was_pending:
                             print("The input chip opened: the dial is back",

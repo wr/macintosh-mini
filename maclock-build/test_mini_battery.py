@@ -36,8 +36,9 @@ class FakeLg:
     def i2c_read_i2c_block_data(self, h, reg, count):
         return count, bytearray(self.regs[reg])
 
-    def i2c_write_i2c_block_data(self, *a):
+    def i2c_write_i2c_block_data(self, h, reg, data):
         self.writes += 1
+        self.regs[reg] = list(data)
 
     def gpio_read(self, chip, line):
         if self.lines is None:
@@ -82,6 +83,35 @@ class Reading(unittest.TestCase):
 
     def test_no_chip(self):
         self.assertIsNone(bat.read_charger(FakeLg(), 0))
+
+
+class GaugeSetting(unittest.TestCase):
+    """The gauge forgets VRESET when it loses power: the battery unplugged
+    and plugged back in while the Pi runs from its own USB."""
+
+    def setUp(self):
+        self.said = []
+        self.log, bat.log = bat.log, self.said.append
+        self.addCleanup(setattr, bat, 'log', self.log)
+
+    def test_set_again_once_after_the_gauge_forgot_it(self):
+        lg = FakeLg(regs={mb.VRESET_REG: [0x96, 0x12]})     # the 3.0 V default
+        self.assertTrue(bat.keep_vreset(lg, 3))
+        self.assertEqual(lg.regs[mb.VRESET_REG], [mb.VRESET_STEPS << 1, 0x12])
+        self.assertEqual(len(self.said), 1)
+        self.assertFalse(bat.keep_vreset(lg, 3))            # right now: left alone
+        self.assertEqual(lg.writes, 1)
+        self.assertEqual(len(self.said), 1)
+        self.assertEqual(lg.opened, lg.closed)
+
+    def test_a_gauge_that_does_not_answer_is_left_for_next_time(self):
+        self.assertFalse(bat.keep_vreset(FakeLg(regs=None), 3))
+        self.assertEqual(self.said, [])
+
+    def test_checked_on_every_pass(self):
+        with open(bat.__file__) as f:
+            loop = f.read().split('while True:', 1)[1]
+        self.assertLess(loop.index('keep_vreset(lgpio, bus)'), loop.index('read_gauge'))
 
 
 class File(unittest.TestCase):

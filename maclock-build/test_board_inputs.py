@@ -312,13 +312,66 @@ class ChipDialReads(unittest.TestCase):
         self.assertFalse(bc.NoDial().lost)
         self.assertFalse(bc.PinDial(FakeLg(), PI).lost)
 
-    def test_main_drops_a_lost_dial_and_tries_again(self):
+    def test_a_dial_that_reads_is_kept(self):
+        self.dial.read()
+        self.assertIs(bc.without_lost(self.dial), self.dial)
+        self.assertEqual(self.lg.closed, [])
+        none = bc.NoDial()
+        self.assertIs(bc.without_lost(none), none)
+
+    def test_a_lost_dial_is_let_go_and_looked_for_again(self):
+        self.lg.reads_fail = True
+        self.dial.read()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            got = bc.without_lost(self.dial)
+        self.assertIsInstance(got, bc.NoDial)
+        self.assertTrue(got.retry)
+        self.assertIsNone(got.h)
+        self.assertFalse(got.lost)
+        # The chip it was holding, not the stand-in, is what gets closed.
+        self.assertEqual(self.lg.closed, [CHIP])
+        self.assertEqual(self.lg.cancelled, 2)
+        self.assertIn('I2C read failed: no dial for now', out.getvalue())
+
+
+class LaterTries(unittest.TestCase):
+    """Looking again for a chip that wouldn't open or stopped answering."""
+
+    def test_a_chip_that_opens_and_reads_is_the_dial(self):
+        lg = FakeLg()
+        lg.levels = {(CHIP, mb.LINE_DIAL_A): 0, (CHIP, mb.LINE_DIAL_B): 1}
+        dial = bc.try_dial(lg, mb.NEW, board=board(mb.NEW), quiet=True)
+        self.assertIsInstance(dial, bc.ChipDial)
+        self.assertEqual(dial.h, CHIP)
+        self.assertEqual(dial.last, 0b01)       # where main starts counting from
+        self.assertEqual(lg.closed, [])
+
+    def test_a_chip_that_opens_but_cannot_be_read_is_not(self):
+        lg = FakeLg()
+        lg.reads_fail = True
+        dial = quiet(bc.try_dial, lg, mb.NEW, board=board(mb.NEW), quiet=True)
+        self.assertIsInstance(dial, bc.NoDial)
+        self.assertTrue(dial.retry)
+        self.assertEqual(lg.closed, [CHIP])     # nothing left held
+        self.assertEqual(lg.cancelled, 2)
+
+    def test_no_chip_to_open_is_tried_again_later(self):
+        dial = quiet(bc.try_dial, FakeLg(), mb.NEW,
+                     board=board(mb.NEW, chip=False), quiet=True)
+        self.assertIsInstance(dial, bc.NoDial)
+        self.assertTrue(dial.retry)
+
+    def test_no_chip_this_start_up_stops_the_asking(self):
+        dial = quiet(bc.try_dial, FakeLg(), mb.NO_CHIP, board=board(mb.NO_CHIP))
+        self.assertIsInstance(dial, bc.NoDial)
+        self.assertFalse(dial.retry)
+
+    def test_main_uses_both(self):
         with open(bc.__file__) as f:
             loop = f.read().split('def main():', 1)[1]
-        lost = loop.index('if dial.lost:')
-        self.assertIn('dial, h = NoDial(retry=True), None', loop[lost:lost + 500])
-        # A chip that opens but can't be read is not taken as the dial.
-        self.assertLess(loop.index('if again.lost:'), loop.index('dial, h = again, again.h'))
+        self.assertIn('dial = without_lost(dial)', loop)
+        self.assertIn('again = try_dial(lgpio, board, quiet=not was_pending)', loop)
 
 
 class ButtonKeepalive(unittest.TestCase):
