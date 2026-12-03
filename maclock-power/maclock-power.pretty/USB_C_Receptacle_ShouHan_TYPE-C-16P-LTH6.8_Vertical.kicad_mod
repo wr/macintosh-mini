@@ -355,4 +355,8 @@
 		(uuid "185646a5-ed4f-4a3c-8636-c35cfa29faf2")
 	)
 	(embedded_fonts no)
+	(model "${KIPRJMOD}/maclock-power.3dshapes/USB_C_Receptacle_ShouHan_TYPE-C-16P-LTH6.8_Vertical.step"
+    (offset (xyz 0 0 0))
+    (scale (xyz 1 1 1))
+    (rotate (xyz 0 0 0)))
 )

@@ -17,7 +17,7 @@ One 6-wire PicoBlade lead joins it to the main board's `Power` jack, wired pin 1
 - **U3 and Q1** (DW01A and 8205A) disconnect the cell if it is overcharged, run flat or shorted. The Maclock's own charging board had no such protection.
 - **TP1** (`PGOOD`, low while USB power is good) and **TP2** (`CHG`, low while charging) are the two round test pads in the corner, labelled `USB` and `CHG` on the silk, for a meter. Nothing tells the computer how full the cell is or that it is charging: the lead has no wire for it.
 
-The cell plugs into J2, labelled `1S Li-ion 3.7V` with `B+` and `B−`: one lithium-ion or lithium-polymer cell, 3.7 V nominal and 4.2 V full, with the Maclock's 2-pin PicoBlade plug. Check the plug's polarity against the silk before plugging in a cell that didn't come from a Maclock; nothing protects against a reversed one.
+The cell plugs into J2, labelled `Li-ion 3.7V` with `B+` and `B−`: one lithium-ion or lithium-polymer cell, 3.7 V nominal and 4.2 V full, with the Maclock's 2-pin PicoBlade plug. Check the plug's polarity against the silk before plugging in a cell that didn't come from a Maclock; nothing protects against a reversed one.
 
 Both jacks are top entry, on the side facing into the case, so a plug can be pushed in with a finger.
 
@@ -49,6 +49,8 @@ Both jacks are top entry, on the side facing into the case, so a plug can be pus
 | U4 | 1 | 5 V boost converter, SOT-563 — TI `TPS61023DRLR` | [`C919459`](https://www.lcsc.com/product-detail/C919459.html) | |
 
 Both sides carry parts. Order it **0.8 mm thick**, which the socket's legs need, with red solder mask and white silkscreen like the other rev 2027.01 boards.
+
+The USB-C socket's 3D model (`maclock-power.3dshapes/`) is drawn for this project from the maker's drawing by `usb_c_socket.py` (build123d 0.11.1). It is for renders and a rough fit check: the outside sizes are the drawing's, the inside is filled in to look right.
 
 ## Not checked yet
 

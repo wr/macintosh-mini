@@ -2196,7 +2196,7 @@
 			(effects
 				(font
 					(size 0.8 0.8)
-					(thickness 0.12)
+					(thickness 0.15)
 				)
 			)
 		)
@@ -2636,6 +2636,17 @@
 			(uuid "5929bcac-9b9a-4632-bd15-e2b9a4a8f80a")
 		)
 		(embedded_fonts no)
+		(model "${KIPRJMOD}/maclock-power.3dshapes/USB_C_Receptacle_ShouHan_TYPE-C-16P-LTH6.8_Vertical.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "Package_DFN_QFN:VQFN-16-1EP_3x3mm_P0.5mm_EP1.68x1.68mm"
 		(layer "F.Cu")
@@ -2646,6 +2657,7 @@
 		(property "Reference" "U2"
 			(at -3.15 1.5 0)
 			(layer "F.SilkS")
+			(hide yes)
 			(uuid "ca1323ac-d85b-448b-b88e-4b40caa9b2ed")
 			(effects
 				(font
@@ -4271,6 +4283,7 @@
 		(property "Reference" "U1"
 			(at 0 -2.55 0)
 			(layer "F.SilkS")
+			(hide yes)
 			(uuid "91485f1f-898e-4348-baf4-dffa7a9e90f1")
 			(effects
 				(font
@@ -7317,6 +7330,7 @@
 		(property "Reference" "U4"
 			(at -2.25 0 0)
 			(layer "B.SilkS")
+			(hide yes)
 			(uuid "a29b537b-53c5-416e-ac6b-c18c45025856")
 			(effects
 				(font
@@ -9140,49 +9154,25 @@
 		(uuid "2bc40b03-d218-44cb-a52f-eb43aa6e4003")
 	)
 	(gr_text "B+"
-		(at 121.88 118.85 0)
+		(at 121.35 118.85 0)
 		(layer "B.SilkS")
 		(uuid "aae0210e-c060-4e70-b413-be68c104be1d")
 		(effects
 			(font
-				(size 0.8 0.5)
-				(thickness 0.12)
+				(size 0.8 0.8)
+				(thickness 0.15)
 			)
 			(justify mirror)
 		)
 	)
-	(gr_text "B-"
-		(at 123.12 118.85 0)
-		(layer "B.SilkS")
-		(uuid "31dac67e-4d2b-4b12-8e95-12d679943577")
-		(effects
-			(font
-				(size 0.8 0.5)
-				(thickness 0.12)
-			)
-			(justify mirror)
-		)
-	)
-	(gr_text "1S Li-ion 3.7V"
-		(at 122.3 120.35 0)
+	(gr_text "Li-ion 3.7V"
+		(at 122.6 120.35 0)
 		(layer "B.SilkS")
 		(uuid "6742f4e8-6382-4ecf-809e-138e26a791e6")
 		(effects
 			(font
-				(size 0.8 0.62)
-				(thickness 0.12)
-			)
-			(justify mirror)
-		)
-	)
-	(gr_text "Power board"
-		(at 125.7 108.5 0)
-		(layer "B.SilkS")
-		(uuid "15a687f5-386d-447a-9715-c83d36486c85")
-		(effects
-			(font
-				(size 0.8 0.62)
-				(thickness 0.12)
+				(size 0.8 0.8)
+				(thickness 0.15)
 			)
 			(justify mirror)
 		)
@@ -9194,7 +9184,31 @@
 		(effects
 			(font
 				(size 0.8 0.8)
-				(thickness 0.12)
+				(thickness 0.15)
+			)
+			(justify mirror)
+		)
+	)
+	(gr_text "B-"
+		(at 123.65 118.85 0)
+		(layer "B.SilkS")
+		(uuid "31dac67e-4d2b-4b12-8e95-12d679943577")
+		(effects
+			(font
+				(size 0.8 0.8)
+				(thickness 0.15)
+			)
+			(justify mirror)
+		)
+	)
+	(gr_text "Power board"
+		(at 125.7 108.5 0)
+		(layer "B.SilkS")
+		(uuid "15a687f5-386d-447a-9715-c83d36486c85")
+		(effects
+			(font
+				(size 0.8 0.8)
+				(thickness 0.15)
 			)
 			(justify mirror)
 		)
@@ -9206,7 +9220,7 @@
 		(effects
 			(font
 				(size 0.8 0.8)
-				(thickness 0.12)
+				(thickness 0.15)
 			)
 			(justify mirror)
 		)
@@ -9218,7 +9232,7 @@
 		(effects
 			(font
 				(size 0.8 0.8)
-				(thickness 0.12)
+				(thickness 0.15)
 			)
 			(justify mirror)
 		)
@@ -9230,7 +9244,7 @@
 		(effects
 			(font
 				(size 0.8 0.8)
-				(thickness 0.12)
+				(thickness 0.15)
 			)
 			(justify mirror)
 		)
@@ -9242,7 +9256,7 @@
 		(effects
 			(font
 				(size 0.8 0.8)
-				(thickness 0.12)
+				(thickness 0.15)
 			)
 			(justify mirror)
 		)
@@ -9254,7 +9268,7 @@
 		(effects
 			(font
 				(size 0.8 0.8)
-				(thickness 0.12)
+				(thickness 0.15)
 			)
 			(justify mirror)
 		)
@@ -9266,7 +9280,7 @@
 		(effects
 			(font
 				(size 0.8 0.8)
-				(thickness 0.12)
+				(thickness 0.15)
 			)
 			(justify mirror)
 		)
@@ -9278,7 +9292,7 @@
 		(effects
 			(font
 				(size 0.8 0.8)
-				(thickness 0.12)
+				(thickness 0.15)
 			)
 			(justify mirror)
 		)
