@@ -332,15 +332,11 @@
       },
       {
         "netclass": "Power",
-        "pattern": "/BOOST_OUT"
+        "pattern": "/SYS"
       },
       {
         "netclass": "Power",
         "pattern": "/SW"
-      },
-      {
-        "netclass": "Power",
-        "pattern": "/CHG_VIN"
       },
       {
         "netclass": "Power",
