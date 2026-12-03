@@ -8234,18 +8234,6 @@
 		)
 		(uuid "15aa80c8-564c-4117-b6e4-5b2d8cf5e667")
 	)
-	(text "Low-battery cutoff"
-		(at 15.24 233.68 0)
-		(effects
-			(font
-				(size 2 2)
-				(thickness 0.4)
-				(bold yes)
-			)
-			(justify left top)
-		)
-		(uuid "1a8048b3-7896-43b3-af3d-99f1c607b8d8")
-	)
 	(text "HUANO 4.5 mm mouse-wheel encoder, laid on its back\n(fitted by hand, left out of the PCBway BOM).\nC is the common pin. U7's pull-ups hold A and B high."
 		(at 101.6 121.92 0)
 		(effects
@@ -8299,16 +8287,6 @@
 		)
 		(uuid "79c26229-e3dd-44dd-a399-67ce43153174")
 	)
-	(text "U6 reports the battery's charge in percent over I2C (address 0x36).\nIt runs from the battery ahead of the power switch (BATT_IN), so it\nkeeps tracking while the Mac is off, charging included (4-23 uA).\nSoftware must never set MODE.EnSleep, and should set VRESET to 2.5 V\nat boot (the 3.0 V default sits next to the 3.08 V cutoff).\nIts CELL pin senses at J2. ALRT is unused."
-		(at 299.72 63.5 0)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left top)
-		)
-		(uuid "8665f762-03b4-4217-a655-39254d54205b")
-	)
 	(text "U7's pull-ups hold BTN1/BTN2 high.\nSW pins 3-4 are the metal bracket."
 		(at 101.6 66.04 0)
 		(effects
@@ -8342,38 +8320,6 @@
 		)
 		(uuid "974a4e52-4d22-437a-b25b-217f81b1da20")
 	)
-	(text "U4 boosts the switched battery to 5.06 V (set by R7/R8) for the\ncomputer and its screen, sized for 1.5 A. When U4 is off its output\nis disconnected from the battery.\nC22 (not fitted) is room for a 220 pF feedforward capacitor across R7,\nin case U4's output rings once the computer's own capacitors are added.\nQ1, Q2, R9 and R10 make a one-way switch (an ideal diode): 5 V flows\nout to the computer, never back, so a Pi or P4 plugged into USB\ncan't charge the battery through U4.\nLayout: U4's switching loop (U4, C13, C14) stays small, on GND_PWR,\nat the far side of the block from U1."
-		(at 193.04 180.34 0)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left top)
-		)
-		(uuid "9c4b08b4-1b95-41da-80a9-b8b36f3ba063")
-	)
-	(text "U7 reads the dial and both buttons (I2C address 0x20) through its own\n100 kOhm pull-ups and pulls INT low when one changes. VDD comes from the\nswitched battery: its I2C input-high threshold, 0.7 x VDD, stays under\nthe 3.3 V bus. P4 and P5 read the charging board's two status\nlines from J2 pins 3 and 4 (CHG_S low when full, CHG_C low while\ncharging; both open-drain). P6-P7 are unused; their pull-ups hold them high."
-		(at 299.72 142.24 0)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left top)
-		)
-		(uuid "c6a00aa3-ca51-4210-88d9-70ae93264c82")
-	)
-	(text "Battery gauge"
-		(at 299.72 22.86 0)
-		(effects
-			(font
-				(size 2 2)
-				(thickness 0.4)
-				(bold yes)
-			)
-			(justify left top)
-		)
-		(uuid "d04973be-4dfd-4692-9911-5256802882fc")
-	)
 	(text "Audio amplifier"
 		(at 167.64 22.86 0)
 		(effects
@@ -8384,26 +8330,6 @@
 			(justify left top)
 		)
 		(uuid "d11c93ba-3aba-4733-9dcd-14ae731b4ace")
-	)
-	(text "U5 pulls LOWBAT_N low while the battery is under 3.08 V. Through R12 that\npulls BOOST_EN down against R13+R17, slowed by C16 and C19 (about 3 s).\nWhen the PNP half of Q3 gets about 0.6 V it fires, Q3 latches, and\nBOOST_EN stays low until the power switch is turned off. That stops U4,\nwhich would otherwise run the cell down to 0.5 V, and the amp (R6), which\nwould draw about 4 mA. A battery at 3.0 V latches after about 2.5 s.\nPower-up can't trip it: U5's start-up reset lasts at most 560 ms, in which\nthe PNP sees at most about 0.3 V. Dips shorter than about 2 s are ignored.\nC20 keeps noise from firing the latch; D1 stops BOOST_EN going below ground\nas C16/C19 discharge when the switch is turned off. About 0.15 mA in all\nwhile latched off."
-		(at 154.94 241.3 0)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left top)
-		)
-		(uuid "e747cb93-ab14-4f79-b2f4-3285f605a207")
-	)
-	(text "C2/R4 and C3/R5 feed the differential input; with the\nPAM8302A's internal 10k the gain is about 9 dB.\nR6 and R18 hold SD at 2.5 V from U4's output, so the amp is on\nwhenever the boost is and the low-battery cutoff shuts it down too.\nC21 holds SD low for a few ms after the boost starts, against a pop.\nJ3 speaker: 8 ohm, 1 W, Molex PicoBlade plug;\npolarity does not matter."
-		(at 167.64 78.74 0)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left top)
-		)
-		(uuid "f9533e04-f735-42a3-8784-45ee17faa45d")
 	)
 	(text "J4 is 10 pins: 1 D+, 2 D- (the rear port's USB data, for the P4 board),\nthen the eight link pins as before: 3 SDA, 4 SCL, 5 GND, 6 5V, 7 5V, 8 GND, 9 INT, 10 AUDIO.\nThe P4 interposer's 10-pin socket takes all ten. The Pi interposer's 8-pin socket\nsits on pins 3-10 (the screen's socket fixes where it lands); pins 1-2 stand free.\nGND_PWR carries the computer's return current to J2 through NT1,\nso it never crosses the audio ground.\nNo I2C pull-ups here: the Pi interposer and the P4 board bring their own."
 		(at 15.24 78.74 0)
@@ -8789,6 +8715,16 @@
     (at 15.24 132.08 0)
     (effects (font (size 1.27 1.27)) (justify left top))
     (uuid "e392f4f2-038f-4c8f-943a-def32afec928")
+  )
+  (text "U7 reads the dial and both buttons (I2C address 0x20) through its own\n100 kOhm pull-ups and pulls INT low when one changes. VDD is the 3.0 V\nfrom U3: its I2C input-high threshold, 0.7 x VDD = 2.1 V, stays under\nthe computers' 3.3 V bus. P4-P7 are unused; their pull-ups hold them high."
+    (at 299.72 142.24 0)
+    (effects (font (size 1.27 1.27)) (justify left top))
+    (uuid "8f719810-ff62-4733-bb11-59563a2a92d2")
+  )
+  (text "C2/R4 and C3/R5 feed the differential input; with the\nPAM8302A's internal 10k the gain is about 9 dB.\nR6 and R18 hold SD at 2.5 V from the switched 5 V, so the amp is on\nwhenever the computer is.\nC21 holds SD low for a few ms after the 5 V comes up, against a pop.\nJ3 speaker: 8 ohm, 1 W, Molex PicoBlade plug;\npolarity does not matter."
+    (at 167.64 78.74 0)
+    (effects (font (size 1.27 1.27)) (justify left top))
+    (uuid "a33935f1-4ea8-43fd-b701-fa2da87a3931")
   )
 	(symbol
 		(lib_id "Device:R")
