@@ -1,0 +1,24 @@
+(version 1)
+(rule "Pour 0.3 mm from board edge"
+	(condition "A.Type == 'Zone'")
+	(constraint edge_clearance (min 0.3mm)))
+
+(rule "SOT-563 pad pitch around U4 (0.15 mm gaps between its own pads)"
+	(condition "A.intersectsCourtyard('U4') || B.intersectsCourtyard('U4')")
+	(constraint clearance (min 0.14mm)))
+
+(rule "Tracks and vias 0.3 mm from board edges, like the pours"
+	(condition "A.Type == 'Track' || A.Type == 'Via'")
+	(constraint edge_clearance (min 0.3mm)))
+
+(rule "Tracks at least 0.2 mm wide"
+	(condition "A.Type == 'Track'")
+	(constraint track_width (min 0.2mm)))
+
+(rule "USB-C socket escape: 0.15 mm tracks under J1"
+	(condition "A.Type == 'Track' && A.intersectsCourtyard('J1')")
+	(constraint track_width (min 0.15mm)))
+
+(rule "USB-C socket escape: 0.15 mm gaps under J1 (two pad rows, shell pins and peg keep-outs leave no room for 0.2)"
+	(condition "A.intersectsCourtyard('J1') || B.intersectsCourtyard('J1')")
+	(constraint clearance (min 0.15mm)))
