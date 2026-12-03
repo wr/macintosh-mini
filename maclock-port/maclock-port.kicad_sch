@@ -6085,7 +6085,34 @@
 				)
 			)
 		)
-	)
+	
+		(property "Manufacturer" "UNI-ROYAL"
+			(at 86.36 96.52 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "0402WGF5101TCE"
+			(at 86.36 96.52 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C25905"
+			(at 86.36 96.52 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		))
 	(symbol
 		(lib_id "Device:R")
 		(at 96.52 96.52 0)
@@ -6145,7 +6172,34 @@
 				)
 			)
 		)
-	)
+	
+		(property "Manufacturer" "UNI-ROYAL"
+			(at 96.52 96.52 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "0402WGF5101TCE"
+			(at 96.52 96.52 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C25905"
+			(at 96.52 96.52 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		))
 	(symbol
 		(lib_id "Power_Protection:USBLC6-2SC6")
 		(at 124.46 81.28 0)
@@ -6944,7 +6998,34 @@
 				)
 			)
 		)
-	)
+	
+		(property "Manufacturer" "UNI-ROYAL"
+			(at 45.72 231.14 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "0402WGF1000TCE"
+			(at 45.72 231.14 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C25076"
+			(at 45.72 231.14 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		))
 	(symbol
 		(lib_id "Device:C")
 		(at 45.72 248.92 0)
@@ -7006,7 +7087,34 @@
 				)
 			)
 		)
-	)
+	
+		(property "Manufacturer" "Samsung"
+			(at 45.72 248.92 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "CL05B104KO5NNNC"
+			(at 45.72 248.92 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C1525"
+			(at 45.72 248.92 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		))
 	(symbol
 		(lib_id "Device:R")
 		(at 96.52 248.92 0)
@@ -7066,7 +7174,34 @@
 				)
 			)
 		)
-	)
+	
+		(property "Manufacturer" "UNI-ROYAL"
+			(at 96.52 248.92 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "0402WGF1001TCE"
+			(at 96.52 248.92 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C11702"
+			(at 96.52 248.92 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		))
 	(symbol
 		(lib_id "maclock-port:FS8205A")
 		(at 127 238.76 0)
@@ -7083,7 +7218,7 @@
 				)
 			)
 		)
-		(property "Value" "FS8205A"
+		(property "Value" "8205A"
 			(at 127 246.38 0)
 			(effects
 				(font
@@ -7118,7 +7253,7 @@
 				)
 			)
 		)
-		(property "Manufacturer" ""
+		(property "Manufacturer" "TECH PUBLIC"
 			(at 127 238.76 0)
 			(hide yes)
 			(effects
@@ -7127,7 +7262,7 @@
 				)
 			)
 		)
-		(property "MPN" "FS8205A"
+		(property "MPN" "8205A"
 			(at 127 238.76 0)
 			(hide yes)
 			(effects
@@ -7136,7 +7271,7 @@
 				)
 			)
 		)
-		(property "LCSC" ""
+		(property "LCSC" "C7419210"
 			(at 127 238.76 0)
 			(hide yes)
 			(effects
@@ -7565,7 +7700,34 @@
 				)
 			)
 		)
-	)
+	
+		(property "Manufacturer" "UNI-ROYAL"
+			(at 243.84 175.26 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "0402WGF7503TCE"
+			(at 243.84 175.26 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C122545"
+			(at 243.84 175.26 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		))
 	(symbol
 		(lib_id "Device:R")
 		(at 243.84 193.04 0)
@@ -7625,7 +7787,34 @@
 				)
 			)
 		)
-	)
+	
+		(property "Manufacturer" "UNI-ROYAL"
+			(at 243.84 193.04 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "0402WGF1003TCE"
+			(at 243.84 193.04 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C25741"
+			(at 243.84 193.04 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		))
 	(symbol
 		(lib_id "Device:C")
 		(at 256.54 175.26 0)
@@ -7687,7 +7876,34 @@
 				)
 			)
 		)
-	)
+	
+		(property "Manufacturer" "Samsung"
+			(at 256.54 175.26 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "CL05C221JB5NNNC"
+			(at 256.54 175.26 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C307445"
+			(at 256.54 175.26 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		))
 	(symbol
 		(lib_id "Device:C")
 		(at 269.24 185.42 0)
@@ -9652,7 +9868,16 @@
 				)
 			)
 		)
-	)
+	
+		(property "Manufacturer" "Texas Instruments"
+			(at 109.22 177.8 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		))
 	(symbol
 		(lib_id "Device:R")
 		(at 134.62 185.42 0)
@@ -9712,7 +9937,34 @@
 				)
 			)
 		)
-	)
+	
+		(property "Manufacturer" "UNI-ROYAL"
+			(at 134.62 185.42 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "0402WGF1101TCE"
+			(at 134.62 185.42 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C25860"
+			(at 134.62 185.42 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		))
 	(symbol
 		(lib_id "Device:R")
 		(at 73.66 180.34 0)
@@ -9772,7 +10024,34 @@
 				)
 			)
 		)
-	)
+	
+		(property "Manufacturer" "YAGEO"
+			(at 73.66 180.34 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "RC0402FR-071K8L"
+			(at 73.66 180.34 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C163481"
+			(at 73.66 180.34 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		))
 	(symbol
 		(lib_id "Device:R")
 		(at 63.5 180.34 0)
@@ -9832,7 +10111,34 @@
 				)
 			)
 		)
-	)
+	
+		(property "Manufacturer" "UNI-ROYAL"
+			(at 63.5 180.34 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "0402WGF1002TCE"
+			(at 63.5 180.34 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C25744"
+			(at 63.5 180.34 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		))
 	(symbol
 		(lib_id "power:VBUS")
 		(at 109.22 162.56 0)
@@ -10687,7 +10993,34 @@
 				)
 			)
 		)
-	)
+	
+		(property "Manufacturer" "Samsung"
+			(at 83.82 166.37 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "CL05A105KA5NQNC"
+			(at 83.82 166.37 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C52923"
+			(at 83.82 166.37 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		))
 	(symbol
 		(lib_id "power:VBUS")
 		(at 83.82 162.56 0)
