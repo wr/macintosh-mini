@@ -5,7 +5,7 @@ A 23.8 × 23.4 mm, 2-layer, 0.8 mm thick KiCad 10 board that takes the place of 
 - It makes a steady 5 V for the computer, from USB when a cable is plugged in and from the cell when it isn't, and charges the cell from USB. With no cell plugged in, USB alone runs the computer.
 - It passes the socket's USB data pair on to the [main board](../maclock-pcb/), which hands it to the computer. On the ESP32-P4 build that reaches the P4's own USB port, so firmware can be installed and the log read with the case closed. On the Pi build the socket is power only.
 
-Current revision: 2027.01, for the rev 2027.01 main board. Its silk reads "Power board"; the folder and files keep their first name, `maclock-port`. **It hasn't been built or tested yet.** Every part has an LCSC number, read on lcsc.com on 2026-12-03.
+Current revision: 2027.01, for the rev 2027.01 main board. **It hasn't been built or tested yet.** Every part has an LCSC number, read on lcsc.com on 2026-12-03.
 
 One 6-wire PicoBlade lead joins it to the main board's `Power` jack, wired pin 1 to pin 1: 5V, GND, D+, D−, GND, 5V. A lead wired the other way round still lands power correctly but swaps D+ and D−, so check before buying; most cheap 1.25 mm leads don't say which way they are wired.
 
@@ -30,7 +30,7 @@ Both jacks are top entry, on the side facing into the case, so a plug can be pus
 | C3 | 1 | 1 µF X5R 25 V 0402 — Samsung `CL05A105KA5NQNC` | [`C52923`](https://www.lcsc.com/product-detail/C52923.html) | U2's input |
 | C5 | 1 | 100 nF X7R 0402 — Samsung `CL05B104KO5NNNC` | [`C1525`](https://www.lcsc.com/product-detail/C1525.html) | U3's supply filter, with R7 |
 | C10 | 1 | 220 pF C0G 0402 — Samsung `CL05C221JB5NNNC` | [`C307445`](https://www.lcsc.com/product-detail/C307445.html) | Across R9, steadies the boost |
-| J1 | 1 | USB-C socket, 16-pin, upright, 6.8 mm — SHOU HAN `TYPE-C 16P LTH6.8` | [`C5187468`](https://www.lcsc.com/product-detail/C5187468.html) | Through the rear shell. Its footprint, in `maclock-port.pretty`, follows the maker's drawing |
+| J1 | 1 | USB-C socket, 16-pin, upright, 6.8 mm — SHOU HAN `TYPE-C 16P LTH6.8` | [`C5187468`](https://www.lcsc.com/product-detail/C5187468.html) | Through the rear shell. Its footprint, in `maclock-power.pretty`, follows the maker's drawing |
 | J2 | 1 | Molex PicoBlade 1×2, 1.25 mm, SMD top entry — `53398-0271` | [`C122410`](https://www.lcsc.com/product-detail/C122410.html) | The cell |
 | J3 | 1 | Molex PicoBlade 1×6, 1.25 mm, SMD top entry — `53398-0671` | [`C277393`](https://www.lcsc.com/product-detail/C277393.html) | To the main board: 1 5V, 2 GND, 3 D+, 4 D−, 5 GND, 6 5V |
 | L1 | 1 | 1 µH power inductor, 3.2 × 2.5 mm — Murata `DFE322520FD-1R0M=P2` | [`C439775`](https://www.lcsc.com/product-detail/C439775.html) | The boost's inductor |

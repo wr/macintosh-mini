@@ -264,7 +264,7 @@
     "pinned_symbol_libs": []
   },
   "meta": {
-    "filename": "maclock-port.kicad_pro",
+    "filename": "maclock-power.kicad_pro",
     "version": 3
   },
   "net_settings": {
@@ -361,8 +361,8 @@
     "legacy_lib_list": [],
     "top_level_sheets": [
       {
-        "filename": "maclock-port.kicad_sch",
-        "name": "maclock-port",
+        "filename": "maclock-power.kicad_sch",
+        "name": "maclock-power",
         "uuid": "00000000-0000-0000-0000-000000000000"
       }
     ]

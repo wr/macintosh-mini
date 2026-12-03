@@ -50,7 +50,7 @@ Maclock Setup) and the recipe for our Mac OS 8.1 disk are in github.com/wr/maclo
 | `maclock-build/README.md` | Setting up the Pi by hand: what `setup.sh` does, step by step. |
 | `emulators/` | Installing Basilisk II or SheepShaver by hand; the startup chimes. |
 | `maclock-pcb/README.md` | The breakout board: BOM and the PCBWay project. |
-| `maclock-port/README.md` | The power board behind the rear USB-C socket: charger, 5 V, USB data. |
+| `maclock-power/README.md` | The power board behind the rear USB-C socket: charger, 5 V, USB data. |
 | `maclock-interposer/README.md` | The GPIO interposer between the Pi and the screen. |
 | `maclock-screen-bezel/`, `maclock-usb-jig/`, `maclock-pi-spacer/` | Printed parts, each with its own README. |
 | `docs/setup-guide/` | The printed setup guide for finished Macs. |
@@ -59,7 +59,7 @@ Maclock Setup) and the recipe for our Mac OS 8.1 disk are in github.com/wr/maclo
 ## Board revisions
 - Rev 2027.01 is three boards, none built or tested yet, all red. An earlier 2027.01 design, with
   a boost, cutoff and battery gauge on the main board, was never built; this one took its name.
-  - `maclock-port/` replaces the clock's charging board behind the rear USB-C socket: BQ24075
+  - `maclock-power/` replaces the clock's charging board behind the rear USB-C socket: BQ24075
     charger, cell protection and a 5 V boost, so it sends a steady 5 V (from USB or the cell,
     and from USB alone with no cell) and the socket's USB data pair down one 6-wire PicoBlade
     lead (5V GND D+ D- GND 5V, wired 1:1). 0.8 mm thick. Nothing reports the cell's charge.
@@ -172,7 +172,7 @@ setup.sh            the installer (curl | bash from main)
 maclock-build/      Pi helpers it installs (buttons, brightness, Wi-Fi setup, the link to Mac OS) and their tests
 emulators/          emulator notes and the startup chimes
 maclock-pcb/        breakout board (KiCad 10)
-maclock-port/       power board behind the rear USB-C socket (KiCad 10)
+maclock-power/       power board behind the rear USB-C socket (KiCad 10)
 maclock-interposer/ GPIO interposer between the Pi and the screen (KiCad 10)
 maclock-screen-bezel/, maclock-usb-jig/, maclock-pi-spacer/   printed parts (build123d)
 docs/setup-guide/   printed setup guide

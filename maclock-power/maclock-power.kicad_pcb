@@ -2183,7 +2183,7 @@
 			)
 		)
 	)
-	(footprint "maclock-port:USB_C_Receptacle_ShouHan_TYPE-C-16P-LTH6.8_Vertical"
+	(footprint "maclock-power:USB_C_Receptacle_ShouHan_TYPE-C-16P-LTH6.8_Vertical"
 		(layer "F.Cu")
 		(uuid "9414c813-b4a4-4469-b847-cef61511c437")
 		(at 136.3 110 90)
@@ -6703,7 +6703,7 @@
 			)
 		)
 	)
-	(footprint "maclock-port:MountingHole_1.8mm_Head3.4mm"
+	(footprint "maclock-power:MountingHole_1.8mm_Head3.4mm"
 		(layer "B.Cu")
 		(uuid "8abbf0e4-bf67-4d4b-850e-84e8ebda66e9")
 		(at 132.35 110)
