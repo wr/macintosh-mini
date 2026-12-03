@@ -1,11 +1,11 @@
-# Macintosh Mini port board
+# Macintosh Mini power board
 
 A 23.8 × 23.4 mm, 2-layer, 0.8 mm thick KiCad 10 board that takes the place of the Maclock's own charging board, behind the USB-C socket in the rear shell. It does two jobs the clock's board can't:
 
 - It makes a steady 5 V for the computer, from USB when a cable is plugged in and from the cell when it isn't, and charges the cell from USB. With no cell plugged in, USB alone runs the computer.
 - It passes the socket's USB data pair on to the [main board](../maclock-pcb/), which hands it to the computer. On the ESP32-P4 build that reaches the P4's own USB port, so firmware can be installed and the log read with the case closed. On the Pi build the socket is power only.
 
-Current revision: 2027.01, for the rev 2027.01 main board. **It hasn't been built or tested yet.** Every part has an LCSC number, read on lcsc.com on 2026-12-03.
+Current revision: 2027.01, for the rev 2027.01 main board. Its silk reads "Power board"; the folder and files keep their first name, `maclock-port`. **It hasn't been built or tested yet.** Every part has an LCSC number, read on lcsc.com on 2026-12-03.
 
 One 6-wire PicoBlade lead joins it to the main board's `Power` jack, wired pin 1 to pin 1: 5V, GND, D+, D−, GND, 5V. A lead wired the other way round still lands power correctly but swaps D+ and D−, so check before buying; most cheap 1.25 mm leads don't say which way they are wired.
 

@@ -8711,11 +8711,6 @@
     (effects (font (size 2 2) (thickness 0.4) (bold yes)) (justify left top))
     (uuid "f06c7e6d-df2d-41c3-8ae1-1657287bbcfd")
   )
-  (text "J2  power and USB from the port board: 1 5V, 2 GND, 3 D+, 4 D-, 5 GND, 6 5V\nJ1  Maclock power switch (closed = on). It only puts USB_5V on SW_ON, which\n    turns U8 on, so it carries no load current.\nMolex PicoBlade 1.25 mm, 1 A per contact\nNT1 joins GND_PWR to the board ground at J2, the only place they meet."
-    (at 15.24 132.08 0)
-    (effects (font (size 1.27 1.27)) (justify left top))
-    (uuid "e392f4f2-038f-4c8f-943a-def32afec928")
-  )
   (text "U7 reads the dial and both buttons (I2C address 0x20) through its own\n100 kOhm pull-ups and pulls INT low when one changes. VDD is the 3.0 V\nfrom U3: its I2C input-high threshold, 0.7 x VDD = 2.1 V, stays under\nthe computers' 3.3 V bus. P4-P7 are unused; their pull-ups hold them high."
     (at 299.72 142.24 0)
     (effects (font (size 1.27 1.27)) (justify left top))
@@ -8725,6 +8720,11 @@
     (at 167.64 78.74 0)
     (effects (font (size 1.27 1.27)) (justify left top))
     (uuid "a33935f1-4ea8-43fd-b701-fa2da87a3931")
+  )
+  (text "J2  power and USB from the power board: 1 5V, 2 GND, 3 D+, 4 D-, 5 GND, 6 5V\nJ1  Maclock power switch (closed = on). It only puts USB_5V on SW_ON, which\n    turns U8 on, so it carries no load current.\nMolex PicoBlade 1.25 mm, 1 A per contact\nNT1 joins GND_PWR to the board ground at J2, the only place they meet."
+    (at 15.24 132.08 0)
+    (effects (font (size 1.27 1.27)) (justify left top))
+    (uuid "7f9903d2-8c52-4ef2-a18f-6921f19f6f7c")
   )
 	(symbol
 		(lib_id "Device:R")
