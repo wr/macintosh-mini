@@ -6365,7 +6365,7 @@
 				)
 			)
 		)
-		(property "Value" "TYPE-C 16P LTH6.8"
+		(property "Value" "USB4145-03-0230-C"
 			(at 50.8 61.595 0)
 			(effects
 				(font
@@ -6373,7 +6373,7 @@
 				)
 			)
 		)
-		(property "Footprint" "maclock-power:USB_C_Receptacle_ShouHan_TYPE-C-16P-LTH6.8_Vertical"
+		(property "Footprint" "maclock-power:USB_C_Receptacle_GCT_USB4145-03-0230_Vertical"
 			(at 50.8 81.28 0)
 			(hide yes)
 			(effects
@@ -6382,7 +6382,7 @@
 				)
 			)
 		)
-		(property "Datasheet" "https://atta.szlcsc.com/upload/public/pdf/source/20220929/19C3AE15CC91EF0714EC237D0B90E54B.pdf"
+		(property "Datasheet" "https://gct.co/files/drawings/usb4145.pdf"
 			(at 50.8 81.28 0)
 			(hide yes)
 			(effects
@@ -6400,7 +6400,7 @@
 				)
 			)
 		)
-		(property "Manufacturer" "SHOU HAN"
+		(property "Manufacturer" "GCT"
 			(at 50.8 81.28 0)
 			(hide yes)
 			(effects
@@ -6409,7 +6409,7 @@
 				)
 			)
 		)
-		(property "MPN" "TYPE-C 16P LTH6.8"
+		(property "MPN" "USB4145-03-0230-C"
 			(at 50.8 81.28 0)
 			(hide yes)
 			(effects
@@ -6418,7 +6418,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C5187468"
+		(property "LCSC" "C5291559"
 			(at 50.8 81.28 0)
 			(hide yes)
 			(effects
@@ -10225,7 +10225,7 @@
 				(justify right)
 			)
 		)
-		(property "Footprint" "Package_DFN_QFN:VQFN-16-1EP_3x3mm_P0.5mm_EP1.68x1.68mm"
+		(property "Footprint" "maclock-power:VQFN-16-1EP_3x3mm_P0.5mm_EP1.68x1.68mm_SplitMask"
 			(at 109.22 177.8 0)
 			(hide yes)
 			(effects

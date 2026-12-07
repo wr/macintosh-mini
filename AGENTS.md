@@ -62,7 +62,7 @@ Maclock Setup) and the recipe for our Mac OS 8.1 disk are in github.com/wr/maclo
   - `maclock-power/` replaces the clock's charging board behind the rear USB-C socket: BQ24075
     charger, cell protection and a 5 V boost, so it sends a steady 5 V (from USB or the cell,
     and from USB alone with no cell) and the socket's USB data pair down one 6-wire PicoBlade
-    lead (5V GND D+ D- GND 5V, wired 1:1). 0.8 mm thick. Nothing reports the cell's charge.
+    lead (5V GND D+ D- GND 5V, wired 1:1). 1.6 mm thick. Nothing reports the cell's charge.
   - `maclock-pcb/` is one board for the Pi and ESP32-P4 builds with no battery parts: a
     TPS22918 load switch that the power switch controls, the amp, a TCA9554 input chip (0x20, on
     3.0 V) and a 10-pin link (D+ D- SDA SCL GND 5V 5V GND INT AUDIO). The MAX17048 gauge (0x36)
