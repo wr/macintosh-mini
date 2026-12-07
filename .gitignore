@@ -22,4 +22,6 @@ __pycache__/
 # build123d venvs for the printed parts (each folder's build.sh)
 maclock-screen-bezel/.venv/
 maclock-usb-jig/.venv/
+maclock-pi-spacer/.venv/
+maclock-power/.venv/
 __pycache__/
