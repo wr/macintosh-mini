@@ -1,0 +1,7 @@
+The cover illustration is the assembled-unit render from the Wells Workshop
+shop (src/assets/renders/variants/macintosh-mini--fully-assembled.png).
+Its source specifies no separate license for the image.
+
+The Wells Workshop wordmark comes from the Featherframe print materials
+(site/public/img/wells-workshop.svg). The workshop's name and mark are
+reserved, as described at https://github.com/wr/airwriter/blob/main/LICENSE.md.
