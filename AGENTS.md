@@ -147,6 +147,9 @@ as a plain document: one column, headings and paragraphs, no window frames, boxe
 columns; the only UI on the page is real screenshots. Typed text is blue as well as monospace.
 One double-sided US Letter sheet: setup looks short on the front, the optional parts go on the
 back under "Going further", help links at the end. Use the maintainer's wording verbatim where given.
+For the folded pack-in, edit `docs/setup-guide/booklet/index.html` and run
+`docs/setup-guide/build.sh --booklet`. Print at 100% on Letter, duplex, flipping on the long edge.
+The two cards fold to 3¾ × 5 inches and fit the AirWriter scoring guide.
 
 ## Licensing
 Hardware folders are CERN-OHL-S-2.0, `setup.sh`, `maclock-build/` and the other scripts are

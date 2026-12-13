@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Macintosh Mini · Setup booklet</title>
+<meta name="author" content="Wells Workshop">
+<style>
+  @page { size: letter portrait; margin: 0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: white; color: #171717; }
+  body {
+    font: 10pt/1.32 "Helvetica Neue", Helvetica, Arial, sans-serif;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  h1, h2, h3, p { margin: 0; }
+  h1, h2, h3 { font-family: Baskerville, "Times New Roman", serif; }
+  h1, h2 { font-weight: 400; line-height: 1; }
+  h1 { font-size: 37pt; letter-spacing: -1.3pt; }
+  h2 { font-size: 27pt; letter-spacing: -.8pt; }
+  h3 { font-size: 15pt; line-height: 1.13; font-weight: 600; }
+  p + p { margin-top: 4pt; }
+  code, .url { font: .92em Menlo, Consolas, monospace; color: #194b9b; }
+  a { color: inherit; text-decoration: none; }
+  .sheet { width: 8.5in; height: 11in; position: relative; break-after: page; }
+  .sheet:last-of-type { break-after: auto; }
+  .card { display: flex; position: absolute; left: .5in; top: .375in; }
+  .card + .card { top: 5.625in; }
+  .panel {
+    width: 3.75in; height: 5in; padding: 20pt 19pt;
+    display: flex; flex-direction: column;
+  }
+  .cover { align-items: center; text-align: center; padding: 28pt 12pt 21pt; }
+  .cover .subtitle { font: italic 16pt/1.15 Baskerville, "Times New Roman", serif; margin-top: 5pt; }
+  /* The assembled-unit product image includes clear space on all four sides. */
+  .cover .product { display: block; width: 100%; margin: auto 0; }
+  .cover .brand { width: 80pt; display: block; }
+  .intro { margin-top: 10pt; }
+  .nowrap { white-space: nowrap; }
+  .step { margin-top: 12pt; }
+  .step h3 { margin-bottom: 4pt; }
+  .step .num { display: inline-block; padding-right: .35em; }
+  .note { font-size: 9.25pt; line-height: 1.3; }
+  .bottom { margin-top: auto; padding-top: 9pt; border-top: .5pt solid #9e9e9e; }
+  .bottom h3 { margin-bottom: 4pt; }
+  .qr { float: right; width: 61pt; margin: -3pt -4pt 1pt 6pt; }
+  .qr img { display: block; width: 100%; }
+  .url { font-size: 8.25pt; }
+  .back .controls { margin-top: 12pt; }
+  .controls p + p { margin-top: 5pt; }
+  .marks { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+</style>
+</head>
+<body>
+<!-- Print both sides at 100%, flipping on the long edge. The center score is
+     4¼ inches from the sheet edge. Trim two 7½ × 5 inch cards to the solid
+     marks, removing the ¼ inch gutter. Fold each with the cover on the right. -->
+<section class="sheet" aria-label="Outside">
+  <div class="card">
+    <section class="panel back">
+      <h2>Everyday use</h2>
+      <div class="controls">
+        <p><b>Turning it off.</b> Press the right button, wait about 20 seconds, then pull out the floppy.</p>
+        <p><b>Restarting.</b> Press the left button. It’s also the fix if Mac OS ever freezes.</p>
+        <p><b>Brightness.</b> Turn the dial to adjust the screen or wake it when it’s dark.</p>
+        <p><b>New Wi-Fi.</b> Hold the left button for 10 seconds, then connect to Wi-Fi as you did during setup.</p>
+        <p><b>Keyboard and mouse.</b> If your Mini has a USB port on the back, you can plug a keyboard and mouse into it.</p>
+      </div>
+      <div class="bottom note">
+        <a class="qr" href="https://github.com/wr/macintosh-mini/blob/main/docs/setup-guide/macintosh-mini-setup-guide.pdf"><img src="full-guide.svg" alt="Full Macintosh Mini setup guide"></a>
+        <h3>Going further</h3>
+        <p>Scan for the full guide, including the apps on your Mini, copying files and getting updates.</p>
+        <p>Build guide and help<br><a class="url" href="https://wells.ee/projects/macintosh-mini/#using-your-mac">wells.ee/projects/macintosh-mini</a></p>
+      </div>
+    </section>
+    <section class="panel cover">
+      <h1>Macintosh Mini</h1>
+      <p class="subtitle">Setup guide</p>
+      <img class="product" src="cover.png" alt="The assembled Macintosh Mini with its floppy disk inserted">
+      <img class="brand" src="wells-workshop.svg" alt="Wells Workshop">
+    </section>
+  </div>
+</section>
+
+<section class="sheet" aria-label="Inside">
+  <div class="card">
+    <section class="panel">
+      <h2>Getting started</h2>
+      <p class="intro">Setting up your Mini takes about ten minutes. You’ll need your phone, your <span class="nowrap">Wi-Fi</span> password and a Mac ROM file.</p>
+      <div class="step">
+        <h3><span class="num">1</span> Turn it on</h3>
+        <p>Plug the Mini into a reliable USB-C charger. Push the floppy disk into its slot. After a moment, the screen shows <b>Set up Wi-Fi</b>.</p>
+      </div>
+      <div class="step">
+        <h3><span class="num">2</span> Connect it to Wi-Fi</h3>
+        <p>Scan the code on the Mini with your phone’s camera, or join the Wi-Fi network shown on its screen. Its name is <b>Macintosh Mini</b> followed by four letters and numbers.</p>
+        <p>A setup page opens. Choose your 2.4 GHz home Wi-Fi and enter its password. Pick a separate password for the Raspberry Pi and tap <b>Connect</b>.</p>
+        <p class="note">If the page doesn’t open, go to <code>10.42.0.1</code> in your phone’s browser. If the Mini says <b>Couldn’t join</b>, check your Wi-Fi password and try again.</p>
+      </div>
+    </section>
+    <section class="panel">
+      <h2>Start Mac OS</h2>
+      <div class="step">
+        <h3><span class="num">3</span> Add a ROM</h3>
+        <p>Back on your home Wi-Fi, scan the new code on the Mini with your phone. Or type the address on its screen into your computer’s browser.</p>
+        <p>Upload your ROM file (a .zip is fine), or paste its download link. The Mini checks it and starts Mac OS. Listen for the chime!</p>
+        <p class="note">If setup returns, reload the page and try another ROM.</p>
+      </div>
+      <div class="bottom">
+        <h3>Use your Mini from a browser</h3>
+        <p>Once Mac OS starts, reopen the address from step 3 on a phone or computer on the same Wi-Fi as your Mini.</p>
+        <p>Click or tap the Mac’s screen on the page to control it. In <b>Settings</b>, you can change the startup chime, time zone and night dimming.</p>
+        <p class="note">To find the address again, open the Wi-Fi menu on the Mini and choose <b>Maclock Setup</b>. The address is at the bottom of the window.</p>
+      </div>
+    </section>
+  </div>
+</section>
+
+<!-- AirWriter's two-up registration marks, all outside the trimmed cards. -->
+<template id="registration">
+  <svg class="marks" viewBox="0 0 612 792" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <g fill="none" stroke="#171717" stroke-width=".45">
+      <path d="M14 27h10 M14 387h10 M14 405h10 M14 765h10
+               M588 27h10 M588 387h10 M588 405h10 M588 765h10
+               M36 10v7 M36 19v6 M36 390v12 M36 767v6 M36 775v7
+               M576 10v7 M576 19v6 M576 390v12 M576 767v6 M576 775v7"/>
+      <path stroke="#666" stroke-dasharray="2 2" d="M306 15v10 M306 390v12 M306 767v10"/>
+    </g>
+    <text x="301" y="398.5" text-anchor="end" font-family="Arial, sans-serif" font-size="7" fill="#595959">FOLD</text>
+  </svg>
+</template>
+<script>
+  for (const sheet of document.querySelectorAll(".sheet")) {
+    sheet.append(sheet.querySelector(".card").cloneNode(true));
+    sheet.append(document.getElementById("registration").content.cloneNode(true));
+  }
+</script>
+</body>
+</html>

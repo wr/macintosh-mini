@@ -48,3 +48,9 @@ SPDX-License-Identifier = "LicenseRef-Third-Party"
 path = "docs/setup-guide/icons/*.png"
 SPDX-FileCopyrightText = "Each app's maker"
 SPDX-License-Identifier = "LicenseRef-Third-Party"
+
+# The shop's fully assembled Mini render and the Wells Workshop wordmark.
+[[annotations]]
+path = ["docs/setup-guide/booklet/cover.png", "docs/setup-guide/booklet/wells-workshop.svg"]
+SPDX-FileCopyrightText = "2026 Wells Workshop LLC"
+SPDX-License-Identifier = "LicenseRef-Workshop-Artwork"
