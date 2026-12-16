@@ -26,7 +26,7 @@ The [build guide](https://wells.ee/projects/macintosh-mini/?ref=gh-macintosh-min
 You can [buy a DIY kit or a finished build](https://shop.wells.ee/products/macintosh-mini/?ref=gh-macintosh-mini) from my maker shop. Faster than shipping from China, and your purchase supports the continued development of this project.
 
 <p align="center">
-  <img height="220" alt="Macintosh Mini breakout PCB rotating" src="./docs/maclock-breakout.webp" />
+  <img height="220" alt="The parts of a Macintosh Mini coming together: the Maclock's shell, the screen, the main board, the interposer and a Raspberry Pi Zero 2 W" src="./docs/maclock-breakout.webp" />
 </p>
 
 ## Step 2: Install the software
