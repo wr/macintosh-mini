@@ -1,8 +1,6 @@
 [Unit]
 Description=GPIO button handler
-After=multi-user.target mini-board.service
-# After the rev 2027.01 board's start-up step where there is one. Ordered
-# only, never wanted: on any other board that unit must not start.
+After=multi-user.target
 
 [Service]
 Type=simple

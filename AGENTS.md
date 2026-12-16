@@ -83,20 +83,18 @@ open the display. Reading the whole window costs 45 ms on a Zero 2 W; the memory
   builds it.
 - The earlier boards that were built and sold say rev 2026.09 on the silk (`fad641b`). Anything
   about those boards means 2026.09, even where it says "2026.10": rev 2026.10 was never built.
-- Rev 2027.01 (one board for the Pi and ESP32-P4 builds, with an input chip and a battery gauge
-  on I²C) is not on `main`: it isn't built or tested. Its Pi software is, and has never run on
-  one. GPIO 10, 11 and 27 mean different things on the two: the dial and a button up to 2026.11,
-  SDA, SCL and INT on 2027.01. The software is told which board a Mac has and never guesses:
-  the installer asks on a new install and records `BOARD=<rev>` in `/etc/macintosh-mini.conf`
-  (2026.02, 2026.05, 2026.09 and 2026.11 are the released boards; no line means one of them).
-  It must not work the board out from the pins: the screen's touch controller shares GPIO 10
-  and 11, and the input chip holds INT low while the Mac is off. Only
-  `BOARD=2027.01` runs `mini_board.py` and loads `maclock-2027.dts`, which never goes in
-  `config.txt`; the installer switches that board's two services on there and off everywhere
-  else. On that board the helpers never use the Pi's pins: read as the old power button, INT
-  would shut the Mac down. The line is read in two places (`mini_board.setting()` and
-  `installed_board` in `setup.sh`); keep them the same, and have anything new ask
-  `mini_board.py` rather than read the line itself.
+- Rev 2027.01 (a main board for the Pi and ESP32-P4 builds, a power board and new interposers) is
+  not on `main`: it isn't built or tested. An earlier 2027.01 design had an input chip and a battery
+  gauge on the main board; it was never built, and installer 1.16.0's software for it is gone
+  (`remove_input_chip_software` in `setup.sh` takes it off Macs that have it).
+- The Pi reads the dial and buttons on the same pins on every board, 2027.01 included: dial A on
+  GPIO 11, dial B on 10, the right button (SW1) on 27 and the left (SW2) on 26, each closing to
+  ground against the Pi's own pull-ups. Sound is PWM on GPIO 19 on all of them. No board tells the
+  Pi the battery's level.
+- The installer asks which board a new Mac has and records `BOARD=<rev>` in
+  `/etc/macintosh-mini.conf` (2026.02, 2026.05, 2026.09 and 2026.11 are the released boards; no line
+  means it was never asked). Nothing depends on it yet. If something must, ask for it there: never
+  work the board out from the pins, since the screen's touch controller shares GPIO 10 and 11.
 
 ## KiCad
 Three tools, three jobs:
@@ -183,7 +181,7 @@ Anything an owner sees or hears on a Mini gets tried on a real Pi before it's ca
 ## Layout
 ```
 setup.sh            the installer (curl | bash from main)
-maclock-build/      Pi helpers it installs (buttons, brightness, which main board is fitted, Wi-Fi setup and the Settings web page, the link to Mac OS) and their tests
+maclock-build/      Pi helpers it installs (buttons, brightness, Wi-Fi setup and the Settings web page, the link to Mac OS) and their tests
 emulators/          emulator notes and the startup chimes
 maclock-pcb/        breakout board (KiCad 10)
 maclock-interposer/ GPIO interposer between the Pi and the screen (KiCad 10)

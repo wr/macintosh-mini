@@ -678,9 +678,9 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# The main boards, by the revision printed on them. Up to 2026.11 the dial and
-# buttons are on the Pi's own pins; rev 2027.01 reads them through an input
-# chip (maclock-build/mini_board.py). The installer asks and never guesses.
+# The main boards, by the revision printed on them. The dial and buttons are on
+# the same Pi pins on all of them, so nothing depends on the answer yet: it's
+# recorded to say what's in the Mac. The installer asks and never guesses.
 valid_board() {
   case $1 in
     2026.02|2026.05|2026.09|2026.11|2027.01) return 0 ;;
@@ -750,13 +750,7 @@ INSTALLED_AUDIO_GATE=$(state_get AUDIO_GATE)
 # Empty on installs before 1.14.0: 1.13.0 gave every Mac the web page without
 # asking, so the update asks rather than keep or drop it unasked.
 INSTALLED_WEB_PAGE=$(state_get WEB_PAGE)
-# The last BOARD line, with any white space taken out: setting() in
-# mini_board.py reads the file the same way. Byte by byte (LC_ALL=C), as it
-# does, so a stray byte elsewhere in the file changes nothing.
-installed_board() {
-  { LC_ALL=C sed -n 's/^BOARD=//p' "$1" | tail -n 1 | LC_ALL=C tr -d '[:space:]'; } 2>/dev/null || true
-}
-INSTALLED_BOARD=$(installed_board "$INSTALL_STATE")
+INSTALLED_BOARD=$(state_get BOARD)
 # 1.10.0 put the audio gate on every Mac with the Maclock hardware and recorded
 # nothing, so go by whether it's switched on.
 [[ -z $INSTALLED_AUDIO_GATE ]] && systemctl is-enabled --quiet audio-gate.service 2>/dev/null \
@@ -1443,24 +1437,16 @@ fi
 [[ -z $AUDIO_GATE ]] && AUDIO_GATE=${INSTALLED_AUDIO_GATE:-0}
 
 # The main board. A Mac that already has the Maclock hardware set up keeps
-# its board, and one set up before this was asked keeps having none recorded:
-# every board then on sale reads the dial on the same pins, which is what no
-# record means. Only a new install is asked. $1 = --board or an Edit settings
-# choice, $2 = what is recorded, $3 = 1 if the hardware was already set up.
-# Prints the board, "" for none recorded, or "ask".
+# its board, and one set up before this was asked keeps having none recorded.
+# Only a new install is asked. $1 = --board or an Edit settings choice, $2 =
+# what is recorded, $3 = 1 if the hardware was already set up. Prints the
+# board, "" for none recorded, or "ask".
 board_choice() {
   if [[ -n $1 ]]; then echo "$1"
   elif valid_board "$2"; then echo "$2"
   elif [[ $3 == 1 ]]; then echo ""
   else echo ask
   fi
-}
-# True when --board ($1) moves a Mac whose hardware is already set up
-# ($3 = 1) to or from rev 2027.01, going by what is recorded ($2). Between
-# the other boards, or from no record to one of them, nothing needs switching
-# over: they all read the dial and buttons on the same pins.
-board_change_needs_hardware() {
-  [[ -n $1 && $1 != "$2" && $3 == 1 && ( $1 == 2027.01 || $2 == 2027.01 ) ]]
 }
 if [[ $INSTALL_MACLOCK -eq 1 ]]; then
   BOARD=$(board_choice "$BOARD" "$INSTALLED_BOARD" "${INSTALLED_MACLOCK:-0}")
@@ -1469,12 +1455,6 @@ if [[ $INSTALL_MACLOCK -eq 1 ]]; then
     pick_board "" || die "Cancelled"
   fi
 else
-  # Going to or from rev 2027.01 means switching its services on or off and
-  # starting the helpers again, which is the hardware step's work. Recording
-  # that without it would leave the settings saying one thing and the Mac
-  # doing another.
-  board_change_needs_hardware "$BOARD" "$INSTALLED_BOARD" "${INSTALLED_MACLOCK:-0}" \
-    && die "--board $BOARD changes this Mac's main board (recorded: ${INSTALLED_BOARD:-none}). Add --maclock so the hardware set-up runs too."
   BOARD=$(board_choice "$BOARD" "$INSTALLED_BOARD" 1)    # nothing to ask about
 fi
 
@@ -1883,12 +1863,6 @@ if [[ $INSTALL_MACLOCK -eq 1 ]]; then
     compile_overlay waveshare-28dpi-3b-4b-notouch
   run "[maclock] Compiling audio-pin overlay" \
     compile_overlay audremap-pin19
-  # For the rev 2027.01 main board. Only compiled here: mini_board.py loads it
-  # at start-up, and only on a Mac whose settings say it has that board. It
-  # must never go in config.txt: on the other boards its pins are the dial
-  # and a button.
-  run "[maclock] Compiling the rev 2027.01 board's overlay" \
-    compile_overlay maclock-2027
 
   patch_config() {
     local f=/boot/firmware/config.txt
@@ -1967,15 +1941,32 @@ LON=$lon
 EOF
   }
 
-  # mini_board.py and the helpers read BOARD from $INSTALL_STATE as soon as
-  # their services start, which is before the install is recorded, so put the
-  # line in place first. No board recorded means no line: an older line that
-  # names no board goes too.
+  # The main board's line, ahead of the rest of the record (record_install). No
+  # board recorded means no line: an older line that names no board goes too.
   write_board_setting() {
     { grep -v '^BOARD=' "$INSTALL_STATE" 2>/dev/null || true
       [[ -z $BOARD ]] || printf 'BOARD=%s\n' "$BOARD"
     } | sudo tee "$INSTALL_STATE.new" >/dev/null || return $?
     sudo mv "$INSTALL_STATE.new" "$INSTALL_STATE"
+  }
+
+  # 1.16.0 put the software for an early rev 2027.01 design, with an input
+  # chip and a battery gauge, on every Mac, and ran it on one given that board.
+  # That design was never built. Its overlay, where it's loaded, holds the
+  # dial's and a button's pins, so the helpers let go of it before it goes.
+  remove_input_chip_software() {
+    sudo systemctl disable --now mini-board.service mini-battery.service 2>/dev/null || true
+    # Listed first, then looked at: piped into grep -q under pipefail, a
+    # match can count as a failure when grep leaves before the list ends.
+    local loaded
+    loaded=$(sudo dtoverlay -l 2>/dev/null || true)
+    if [[ $loaded == *maclock-2027* ]]; then
+      sudo systemctl stop brightness-control.service button-handler.service 2>/dev/null || true
+      sudo dtoverlay -r maclock-2027 2>/dev/null || true
+    fi
+    sudo rm -f /etc/systemd/system/mini-board.service /etc/systemd/system/mini-battery.service \
+      /usr/local/bin/mini_board.py /usr/local/bin/mini_battery.py \
+      /boot/firmware/overlays/maclock-2027.dtbo
   }
 
   install_gpio_helpers() {
@@ -1986,47 +1977,23 @@ EOF
     write_board_setting || return $?
     curl -fL --retry 3 -o /tmp/night_schedule.py "$REPO_RAW/maclock-build/night_schedule.py" || return $?
     sudo install -m644 /tmp/night_schedule.py /usr/local/bin/night_schedule.py || return $?
-    for f in mini_board.py mini_battery.py brightness_control.py button_handler.py; do
+    for f in brightness_control.py button_handler.py; do
       curl -fL --retry 3 -o "/tmp/$f" "$REPO_RAW/maclock-build/$f" || return $?
       sudo install -m755 "/tmp/$f" "/usr/local/bin/$f" || return $?
     done
-    for f in mini-board.service mini-battery.service \
-             brightness-control.service button-handler.service; do
+    for f in brightness-control.service button-handler.service; do
       curl -fL --retry 3 -o "/tmp/$f" "$REPO_RAW/maclock-build/$f" || return $?
       sudo install -m644 "/tmp/$f" "/etc/systemd/system/$f" || return $?
     done
     write_night_conf || return $?
+    # After the new helpers are in place: 1.16.0's don't start without it
+    remove_input_chip_software
     sudo systemctl daemon-reload
     # reenable, not enable: the unit moved from multi-user.target to
     # sysinit.target, and plain enable only adds the new symlink.
     sudo systemctl reenable brightness-control.service button-handler.service
-    # The input chip's start-up step and the battery helper are for the rev
-    # 2027.01 board alone. Anywhere else they are left switched off, so they
-    # never start and never show in the log.
-    if [[ $BOARD == 2027.01 ]]; then
-      sudo systemctl enable mini-board.service mini-battery.service
-      # The helpers let go first: on a Mac just moved to this board they
-      # still hold the Pi's pins, which the input chip's overlay needs.
-      sudo systemctl stop brightness-control.service button-handler.service 2>/dev/null || true
-      # Then this, before they start again: they wait for its answer.
-      sudo systemctl restart mini-board.service
-    else
-      sudo systemctl disable --now mini-board.service mini-battery.service 2>/dev/null || true
-      # A Mac just moved off rev 2027.01 still has that board's overlay
-      # loaded, and it holds the pins the helpers are about to go back to.
-      # They let go of the input chip first, then the overlay goes.
-      # Listed first, then looked at: piped into grep -q under pipefail, a
-      # match can count as a failure when grep leaves before the list ends.
-      local loaded
-      loaded=$(sudo dtoverlay -l 2>/dev/null || true)
-      if [[ $loaded == *maclock-2027* ]]; then
-        sudo systemctl stop brightness-control.service button-handler.service 2>/dev/null || true
-        sudo dtoverlay -r maclock-2027 2>/dev/null || true
-      fi
-    fi
     # restart, not start: on an update the old script is still running
     sudo systemctl restart brightness-control.service button-handler.service
-    [[ $BOARD != 2027.01 ]] || sudo systemctl restart mini-battery.service
   }
 
   run "[maclock] Installing GPIO helpers + systemd units" install_gpio_helpers
@@ -2667,9 +2634,9 @@ record_install() {
   [[ $INSTALL_BASILISK -eq 1 ]] && emulator=basilisk
   [[ $INSTALL_SHEEPSHAVER -eq 1 ]] && emulator=sheepshaver
   [[ $INSTALL_MACLOCK -eq 1 ]] && maclock=1
-  # Written whole to a new file that then takes the old one's place: the
-  # helpers read BOARD from here, and a file cut short would lose it. The
-  # main board's line is there only if one is recorded (see board_choice).
+  # Written whole to a new file that then takes the old one's place, so a
+  # run cut short can't lose the record. The main board's line is there only
+  # if one is recorded (see board_choice).
   { printf 'VERSION=%s\nMACLOCK=%s\nEMULATOR=%s\nPERF=%s\nBLUETOOTH=%s\nAUDIO_GATE=%s\nWEB_PAGE=%s\n' \
       "$VERSION" "$maclock" "$emulator" "${PERF:-0}" "$BLUETOOTH" "$AUDIO_GATE" "$WEB_PAGE"
     [[ -z $BOARD ]] || printf 'BOARD=%s\n' "$BOARD"
