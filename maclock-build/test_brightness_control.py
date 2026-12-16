@@ -17,6 +17,7 @@ import tempfile
 import types
 import unittest
 from datetime import date, datetime, timezone
+from unittest import mock
 
 sys.modules.setdefault("lgpio", types.ModuleType("lgpio"))
 
@@ -28,6 +29,28 @@ UTC = timezone.utc
 
 def minutes_apart(a, b):
     return abs((a - b).total_seconds()) / 60
+
+
+class Pins(unittest.TestCase):
+
+    def test_the_dials_pins_and_pull_ups(self):
+        # The same on every main board: A on GPIO 11 and B on 10, to ground.
+        # Swapped, the dial would dim clockwise.
+        class Claimed(Exception):
+            pass
+        self.assertEqual((bc.CLK_PIN, bc.DT_PIN, bc.DIAL_DIRECTION), (11, 10, -1))
+        lg = mock.Mock(SET_PULL_UP='up')
+        lg.gpiochip_open.return_value = 100
+        with mock.patch.multiple(bc, lgpio=lg, h=None, pwm_dir=None,
+                                 open_backlight=mock.Mock(return_value=None),
+                                 set_backlight=mock.Mock(),
+                                 # far enough: stop main() here
+                                 NightSettings=mock.Mock(side_effect=Claimed)), \
+                self.assertRaises(Claimed):
+            bc.main()
+        lg.gpiochip_open.assert_called_once_with(0)
+        self.assertEqual(sorted(c.args for c in lg.gpio_claim_input.call_args_list),
+                         [(100, 10, 'up'), (100, 11, 'up')])
 
 
 class SunTimes(unittest.TestCase):

@@ -750,7 +750,13 @@ INSTALLED_AUDIO_GATE=$(state_get AUDIO_GATE)
 # Empty on installs before 1.14.0: 1.13.0 gave every Mac the web page without
 # asking, so the update asks rather than keep or drop it unasked.
 INSTALLED_WEB_PAGE=$(state_get WEB_PAGE)
-INSTALLED_BOARD=$(state_get BOARD)
+# The last BOARD line, with any white space taken out: 1.16.0 read it that way,
+# and told people setting up by hand to write it themselves. Byte by byte
+# (LC_ALL=C), so a stray byte elsewhere in the file changes nothing.
+installed_board() {
+  { LC_ALL=C sed -n 's/^BOARD=//p' "$1" | tail -n 1 | LC_ALL=C tr -d '[:space:]'; } 2>/dev/null || true
+}
+INSTALLED_BOARD=$(installed_board "$INSTALL_STATE")
 # 1.10.0 put the audio gate on every Mac with the Maclock hardware and recorded
 # nothing, so go by whether it's switched on.
 [[ -z $INSTALLED_AUDIO_GATE ]] && systemctl is-enabled --quiet audio-gate.service 2>/dev/null \
@@ -1448,6 +1454,13 @@ board_choice() {
   else echo ask
   fi
 }
+# True when --board ($1) moves a Mac to or from rev 2027.01, going by what is
+# recorded ($2), while it still has 1.16.0's helpers ($3 = its mini_board.py).
+# Those read the dial and buttons from an input chip on a Mac recorded as
+# 2027.01, and would find none.
+board_change_needs_hardware() {
+  [[ -n $1 && $1 != "$2" && ( $1 == 2027.01 || $2 == 2027.01 ) && -e $3 ]]
+}
 if [[ $INSTALL_MACLOCK -eq 1 ]]; then
   BOARD=$(board_choice "$BOARD" "$INSTALLED_BOARD" "${INSTALLED_MACLOCK:-0}")
   if [[ $BOARD == ask ]]; then
@@ -1455,6 +1468,8 @@ if [[ $INSTALL_MACLOCK -eq 1 ]]; then
     pick_board "" || die "Cancelled"
   fi
 else
+  board_change_needs_hardware "$BOARD" "$INSTALLED_BOARD" /usr/local/bin/mini_board.py \
+    && die "--board $BOARD changes this Mac's main board (recorded: ${INSTALLED_BOARD:-none}). Add --maclock so its dial and button software is updated too."
   BOARD=$(board_choice "$BOARD" "$INSTALLED_BOARD" 1)    # nothing to ask about
 fi
 

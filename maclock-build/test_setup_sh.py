@@ -914,6 +914,49 @@ class BoardSetting(unittest.TestCase):
             self.assertEqual(self.choice('', junk, 1), '', junk)
             self.assertEqual(self.choice('', junk, 0), 'ask', junk)
 
+    def test_the_recorded_board_is_read_as_1_16_0_read_it(self):
+        conf = Path(tempfile.mkdtemp()) / 'conf'
+        script = function('installed_board') + f'installed_board {conf}; echo "[$?]"\n'
+
+        def read():
+            r = subprocess.run(['bash', '-euo', 'pipefail', '-c', script], capture_output=True)
+            return r.stdout.decode('latin-1')
+
+        self.assertEqual(read(), '[0]\n')        # no settings file yet
+        for text, board in ((b'BOARD=2026.11\n', '2026.11'),
+                            (b'BOARD=2026.11 \n', '2026.11'),
+                            (b'BOARD=\t2026.11\r\n', '2026.11'),
+                            (b'BOARD=2026.09\nBOARD=2026.11\n', '2026.11'),
+                            (b'# caf\xe9\nBOARD=2026.11\n', '2026.11'),
+                            (b'VERSION=1.15.0\nXBOARD=2026.11\n', ''),
+                            (b'', '')):
+            conf.write_bytes(text)
+            self.assertEqual(read(), board + '[0]\n', text)
+        self.assertIn('INSTALLED_BOARD=$(installed_board "$INSTALL_STATE")', SETUP)
+
+    def test_board_flag_without_the_hardware_step(self):
+        old = Path(tempfile.mkdtemp()) / 'mini_board.py'
+
+        def needs(flag, recorded):
+            script = (function('board_change_needs_hardware')
+                      + f'board_change_needs_hardware "{flag}" "{recorded}" {old} '
+                      '&& echo yes || echo no\n')
+            return subprocess.run(['bash', '-c', script], capture_output=True,
+                                  text=True).stdout.strip()
+
+        # Today's helpers, or none: the board is only a record.
+        self.assertEqual(needs('2027.01', '2026.11'), 'no')
+        # 1.16.0's go by it: they'd look for an input chip that isn't there.
+        old.touch()
+        self.assertEqual(needs('2027.01', '2026.11'), 'yes')
+        self.assertEqual(needs('2027.01', ''), 'yes')
+        self.assertEqual(needs('2026.11', '2027.01'), 'yes')
+        self.assertEqual(needs('2026.09', '2026.11'), 'no')
+        self.assertEqual(needs('2027.01', '2027.01'), 'no')
+        self.assertEqual(needs('', '2026.11'), 'no')
+        self.assertIn('board_change_needs_hardware "$BOARD" "$INSTALLED_BOARD" '
+                      '/usr/local/bin/mini_board.py \\\n    && die', SETUP)
+
     def test_boards_the_installer_accepts(self):
         script = function('valid_board') + (
             'for b in 2026.02 2026.05 2026.09 2026.11 2027.01 2026.06 2026.10 auto ""; do '

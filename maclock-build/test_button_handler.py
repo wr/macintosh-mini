@@ -11,12 +11,33 @@ under test touches GPIO.
 import sys
 import types
 import unittest
+from unittest import mock
 
 sys.modules.setdefault("lgpio", types.ModuleType("lgpio"))
 
 import button_handler as bh  # noqa: E402
 
 B1, B2 = bh.BTN1_PIN, bh.BTN2_PIN
+
+
+class Pins(unittest.TestCase):
+
+    def test_the_buttons_pins_and_pull_ups(self):
+        # The same on every main board: the right button (shut down) on GPIO
+        # 27 and the left (restart, or held for setup) on 26, to ground.
+        class Claimed(Exception):
+            pass
+        lg = mock.Mock(SET_PULL_UP='up', FALLING_EDGE='falling')
+        lg.gpiochip_open.return_value = 100
+        lg.callback.side_effect = Claimed       # far enough: stop main() here
+        with mock.patch.object(bh, 'lgpio', lg), self.assertRaises(Claimed):
+            bh.main()
+        lg.gpiochip_open.assert_called_once_with(0)
+        self.assertEqual(sorted(c.args for c in lg.gpio_claim_alert.call_args_list),
+                         [(100, 26, 'falling', 'up'), (100, 27, 'falling', 'up')])
+        self.assertIn('shutdown', bh.COMMANDS[27])
+        self.assertIn('/usr/local/bin/sheepshaver-restart.sh', bh.COMMANDS[26])
+        self.assertEqual(list(bh.HOLD_COMMANDS), [26])
 
 
 class ButtonLogicTest(unittest.TestCase):
