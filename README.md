@@ -8,6 +8,14 @@
 </p>
 
 <p align="center">
+  As featured in
+  <a href="https://www.hackster.io/news/this-20-clock-is-now-a-working-macintosh-classic-bce736a9e7f9">Hackster.io</a>,
+  <a href="https://taoofmac.com/space/links/2026/05/03/1430">Tao of Mac</a>,
+  <a href="https://www.adafruitdaily.com/2026/09/21/python-on-microcontrollers-newsletter-circuitpython-goes-turbo-with-new-versions-pi-desktop-overhaul-and-more/">Adafruit</a>,
+  and <a href="https://www.techeblog.com/maclock-clock-macintosh-mini-mod/">TechEBlog</a>
+</p>
+
+<p align="center">
   <a href="https://www.youtube.com/watch?v=zAbAf5-H5Yo"><img height="300" alt="Macintosh Mini booting into System 7" src="https://github.com/user-attachments/assets/345a346a-67c7-46be-971e-8b5e387e1155" /></a>
   <br />
   <a href="https://www.youtube.com/watch?v=zAbAf5-H5Yo">⏵ Watch the full build on YouTube</a>
