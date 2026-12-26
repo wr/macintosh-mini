@@ -1,0 +1,4 @@
+(sym_lib_table
+  (version 7)
+
+  (lib (name "maclock-power") (type "KiCad") (uri "${KIPRJMOD}/maclock-power.kicad_sym") (options "") (descr "")))
